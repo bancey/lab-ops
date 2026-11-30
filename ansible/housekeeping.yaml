@@ -145,6 +145,24 @@
       when: k3s_unit.stat.exists
       listen: Restart k3s
   tasks:
+    # The VMs may not exist yet (PR runs before a rebuild, or after they were
+    # destroyed by hand). They get these settings on the next run once rebuilt,
+    # so skip them rather than failing the stage.
+    - name: Check host is reachable
+      ansible.builtin.ping:
+      register: k3s_ping
+      ignore_unreachable: true
+
+    - name: Skip unreachable host
+      when: k3s_ping.unreachable | default(false)
+      block:
+        - name: Warn that the host is skipped
+          ansible.builtin.debug:
+            msg: "{{ inventory_hostname }} is unreachable (VM not built yet?), skipping k3s housekeeping"
+
+        - name: End play for this host
+          ansible.builtin.meta: end_host
+
     - name: Ensure journald.conf.d exists
       ansible.builtin.file:
         path: /etc/systemd/journald.conf.d
