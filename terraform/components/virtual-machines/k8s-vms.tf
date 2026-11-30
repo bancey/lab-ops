@@ -24,6 +24,7 @@ module "wanda_k8s_virtual_machines" {
   image_id            = each.value.image
   disk_size           = each.value.disk_size
   tags                = each.value.tags
+  rebuild_trigger     = each.value.rebuild_trigger
 }
 
 module "tiny_k8s_virtual_machines" {
@@ -52,4 +53,5 @@ module "tiny_k8s_virtual_machines" {
   image_id            = each.value.image
   disk_size           = each.value.disk_size
   tags                = each.value.tags
+  rebuild_trigger     = each.value.rebuild_trigger
 }

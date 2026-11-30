@@ -93,3 +93,9 @@ variable "disk_size" {
   description = "The size of the disk in GB."
   default     = 8
 }
+
+variable "rebuild_trigger" {
+  type        = string
+  description = "Arbitrary value; changing it destroys and recreates the VM. Leave null to never force a rebuild. Going back to null also counts as a change."
+  default     = null
+}

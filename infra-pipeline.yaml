@@ -238,6 +238,20 @@ parameters:
         dependsOn:
           - generate_ansible_inventory
           - prod_entra
+      - deployment: housekeeping_ansible
+        environment: prod
+        playbook: housekeeping.yaml
+        secrets:
+          - Discord-Gatus-Webhook-URL
+        localEnvironments:
+          - hela
+          - loki
+          - thor
+          - wanda
+        dependsOn:
+          - generate_ansible_inventory
+          - wanda_virtual_machines
+          - tiny_virtual_machines
       - deployment: vps_ansible
         environment: prod
         playbook: vps-hardening.yaml,openziti.yaml

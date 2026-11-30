@@ -1,0 +1,214 @@
+---
+# Recurring housekeeping so thin-provisioned VM disks can't quietly fill the
+# Proxmox hosts again (wanda's VMs once filled local-lvm and wouldn't start).
+#
+# Proxmox hosts: systemd timers that fstrim every guest daily, and hourly
+# check thin pools / local filesystems, posting to Discord over threshold.
+# k3s VMs: start kubelet image garbage collection earlier and cap the journal,
+# so the guests themselves write (and then trim) less.
+- name: Proxmox storage housekeeping
+  hosts: proxmox_tiny,proxmox_wanda
+  become: true
+  gather_facts: false
+  vars:
+    pve_housekeeping_thinpool_warn_percent: 80
+    pve_housekeeping_fs_warn_percent: 85
+    pve_housekeeping_alert_cooldown_hours: 12
+    pve_housekeeping_discord_webhook_url: "{{ lookup('ansible.builtin.file', 'Discord-Gatus-Webhook-URL') | trim }}"
+    pve_housekeeping_timers:
+      trim:
+        description: fstrim all running guests so thin pools reclaim freed blocks
+        on_calendar: "*-*-* 03:30:00"
+        randomized_delay: 30min
+      check:
+        description: Alert when thin pools or local filesystems run low on space
+        on_calendar: hourly
+        randomized_delay: 5min
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+  tasks:
+    - name: Install housekeeping dependencies
+      ansible.builtin.apt:
+        name:
+          - curl
+          - jq
+        state: present
+        update_cache: true
+        cache_valid_time: 86400
+
+    - name: Install housekeeping script
+      ansible.builtin.template:
+        src: templates/pve-housekeeping.sh.j2
+        dest: /usr/local/sbin/pve-housekeeping.sh
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Write housekeeping settings
+      ansible.builtin.copy:
+        dest: /etc/pve-housekeeping.env
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          # Managed by Ansible (ansible/housekeeping.yaml)
+          THINPOOL_WARN_PERCENT={{ pve_housekeeping_thinpool_warn_percent }}
+          FS_WARN_PERCENT={{ pve_housekeeping_fs_warn_percent }}
+          ALERT_COOLDOWN_HOURS={{ pve_housekeeping_alert_cooldown_hours }}
+          DISCORD_WEBHOOK_URL={{ pve_housekeeping_discord_webhook_url | quote }}
+      no_log: true
+
+    - name: Install housekeeping services
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/pve-housekeeping-{{ item.key }}.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible (ansible/housekeeping.yaml)
+          [Unit]
+          Description={{ item.value.description }}
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/pve-housekeeping.sh {{ item.key }}
+      loop: "{{ pve_housekeeping_timers | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      notify: Reload systemd
+
+    - name: Install housekeeping timers
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/pve-housekeeping-{{ item.key }}.timer
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible (ansible/housekeeping.yaml)
+          [Unit]
+          Description={{ item.value.description }}
+
+          [Timer]
+          OnCalendar={{ item.value.on_calendar }}
+          RandomizedDelaySec={{ item.value.randomized_delay }}
+          Persistent=true
+
+          [Install]
+          WantedBy=timers.target
+      loop: "{{ pve_housekeeping_timers | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      notify: Reload systemd
+
+    - name: Flush handlers so systemd sees new units
+      ansible.builtin.meta: flush_handlers
+
+    - name: Enable housekeeping timers
+      ansible.builtin.systemd:
+        name: pve-housekeeping-{{ item }}.timer
+        enabled: true
+        state: started
+      loop: "{{ pve_housekeeping_timers.keys() | list }}"
+      # On a first run in check mode (PR builds) the units were never written,
+      # and the systemd module fails on units that don't exist.
+      when: not ansible_check_mode
+
+- name: k3s node housekeeping
+  hosts: tiny_k3s_cluster,wanda_k3s_cluster
+  become: true
+  gather_facts: false
+  # A changed kubelet setting restarts k3s, so go one node at a time.
+  serial: 1
+  vars:
+    k3s_image_gc_high_threshold: 70
+    k3s_image_gc_low_threshold: 50
+    journald_system_max_use: 1G
+  handlers:
+    - name: Restart journald
+      ansible.builtin.systemd:
+        name: systemd-journald
+        state: restarted
+
+    - name: Restart k3s
+      ansible.builtin.systemd:
+        name: k3s
+        state: restarted
+      when: k3s_unit.stat.exists
+      listen: Restart k3s
+
+    - name: Wait for kubelet
+      ansible.builtin.wait_for:
+        port: 10250
+        timeout: 300
+      when: k3s_unit.stat.exists
+      listen: Restart k3s
+  tasks:
+    # The VMs may not exist yet (PR runs before a rebuild, or after they were
+    # destroyed by hand). They get these settings on the next run once rebuilt,
+    # so skip them rather than failing the stage.
+    - name: Check host is reachable
+      ansible.builtin.ping:
+      register: k3s_ping
+      ignore_unreachable: true
+
+    - name: Skip unreachable host
+      when: k3s_ping.unreachable | default(false)
+      block:
+        - name: Warn that the host is skipped
+          ansible.builtin.debug:
+            msg: "{{ inventory_hostname }} is unreachable (VM not built yet?), skipping k3s housekeeping"
+
+        - name: End play for this host
+          ansible.builtin.meta: end_host
+
+    - name: Ensure journald.conf.d exists
+      ansible.builtin.file:
+        path: /etc/systemd/journald.conf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Cap journal size
+      ansible.builtin.copy:
+        dest: /etc/systemd/journald.conf.d/50-housekeeping.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible (ansible/housekeeping.yaml)
+          [Journal]
+          SystemMaxUse={{ journald_system_max_use }}
+      notify: Restart journald
+
+    - name: Check whether k3s is installed
+      ansible.builtin.stat:
+        path: /etc/systemd/system/k3s.service
+      register: k3s_unit
+
+    - name: Ensure k3s config.yaml.d exists
+      ansible.builtin.file:
+        path: /etc/rancher/k3s/config.yaml.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # Kubelet's defaults (85% / 80%) let each VM fill most of its disk with
+    # images before cleaning up. Those blocks stay allocated in the host's
+    # thin pool until trimmed, so with several VMs the pool fills first.
+    # The "+" suffix appends to any kubelet-arg set elsewhere instead of replacing it.
+    - name: Configure kubelet image garbage collection
+      ansible.builtin.copy:
+        dest: /etc/rancher/k3s/config.yaml.d/90-housekeeping.yaml
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible (ansible/housekeeping.yaml)
+          kubelet-arg+:
+            - image-gc-high-threshold={{ k3s_image_gc_high_threshold }}
+            - image-gc-low-threshold={{ k3s_image_gc_low_threshold }}
+      notify: Restart k3s
