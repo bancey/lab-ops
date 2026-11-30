@@ -18,6 +18,7 @@ locals {
         startup_order       = 10
         tags                = ["k8s", "k8s-control-plane"]
         image               = "local:iso/${cluster.image}"
+        rebuild_trigger     = cluster.rebuild_trigger
       }
     ]
   ])
@@ -39,6 +40,7 @@ locals {
         startup_order       = 15
         tags                = ["k8s", "k8s-worker"]
         image               = "local:iso/${cluster.image}"
+        rebuild_trigger     = cluster.rebuild_trigger
       }
     ]
   ])

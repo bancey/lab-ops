@@ -1,3 +1,9 @@
+# Holds rebuild_trigger so a change to it can force the VM to be replaced
+# (replace_triggered_by only accepts resource references, not variables).
+resource "terraform_data" "rebuild" {
+  triggers_replace = var.rebuild_trigger
+}
+
 resource "proxmox_virtual_environment_vm" "vm" {
   name        = var.vm_name
   vm_id       = var.vm_id
@@ -53,5 +59,9 @@ resource "proxmox_virtual_environment_vm" "vm" {
     iothread     = true
     discard      = "on"
     size         = var.disk_size
+  }
+
+  lifecycle {
+    replace_triggered_by = [terraform_data.rebuild]
   }
 }
