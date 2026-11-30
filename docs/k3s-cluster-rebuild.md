@@ -26,6 +26,12 @@ The PR run shows the plan, so check it lists only the intended cluster's VMs as 
 
 Rules:
 
+- **The first apply that adds the trigger to existing VMs does not rebuild them.** Terraform only
+  creates the trigger resource then, and creating it doesn't count as a change, even with a value set.
+  Only later changes do. For VMs created before this mechanism existed, either merge once to record the
+  trigger and then change it, or destroy the VMs on the host first (`qm destroy <vmid> --purge`) so
+  Terraform recreates them. Wanda's November 2026 rebuild used the second option, because the change
+  also shrank the disks from 40G to 20G, and the provider can't shrink a disk in place.
 - **Any change counts, including removing the value.** Going from a value back to unset also rebuilds,
   so once it's set, leave it until you want the next rebuild.
 - Rebuilding is destructive for anything stored on the VM disks. Before using it, check the
