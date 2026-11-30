@@ -111,6 +111,9 @@
         enabled: true
         state: started
       loop: "{{ pve_housekeeping_timers.keys() | list }}"
+      # On a first run in check mode (PR builds) the units were never written,
+      # and the systemd module fails on units that don't exist.
+      when: not ansible_check_mode
 
 - name: k3s node housekeeping
   hosts: tiny_k3s_cluster,wanda_k3s_cluster

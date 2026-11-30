@@ -7,7 +7,8 @@
 #           Disks need discard=on (the proxmox-vm Terraform module sets it).
 #   check - alert to Discord when a thin pool or local filesystem crosses its
 #           threshold, or a thin pool is promised more space than it has.
-#           Repeated alerts for the same thing are held back for ALERT_COOLDOWN_HOURS.
+#           The same alert is posted at most once per ALERT_COOLDOWN_HOURS, even if
+#           the condition clears and comes back in between.
 set -uo pipefail
 
 # shellcheck source=/dev/null
@@ -35,7 +36,7 @@ alert() {
   fi
 }
 
-clear_alert() { rm -f "$STATE_DIR/$1"; }
+gib() { awk -v b="$1" 'BEGIN { printf "%.0f", b / 1073741824 }'; }
 
 trim() {
   local id out
@@ -60,36 +61,29 @@ trim() {
 }
 
 check() {
-  local vg lv size data meta provisioned key pcent target
+  local vg lv size data meta provisioned pcent target
 
+  # Sizes in bytes so the overcommit comparison isn't skewed by rounding;
+  # converted to GiB only for the messages.
   while IFS='|' read -r vg lv size data meta; do
     vg="${vg// /}" lv="${lv// /}" size="${size// /}" data="${data// /}" meta="${meta// /}"
-    provisioned="$(lvs --noheadings --units g --nosuffix -o lv_size \
+    provisioned="$(lvs --noheadings --units b --nosuffix -o lv_size \
       --select "vg_name=$vg && pool_lv=$lv" | awk '{ s += $1 } END { printf "%.0f", s }')"
 
-    key="thinpool-$vg-$lv"
     if ((${data%.*} >= THINPOOL_WARN_PERCENT || ${meta%.*} >= THINPOOL_WARN_PERCENT)); then
-      alert "$key" "thin pool \`$vg/$lv\` is ${data}% full (metadata ${meta}%). Pool ${size%.*}G, ${provisioned}G provisioned to guests."
-    else
-      clear_alert "$key"
+      alert "thinpool-$vg-$lv" "thin pool \`$vg/$lv\` is ${data}% full (metadata ${meta}%). Pool $(gib "$size")G, $(gib "$provisioned")G provisioned to guests."
     fi
 
-    key="overcommit-$vg-$lv"
-    if ((provisioned > ${size%.*})); then
-      alert "$key" "thin pool \`$vg/$lv\` is overcommitted: ${provisioned}G provisioned to guests but only ${size%.*}G available (now ${data}% full)."
-    else
-      clear_alert "$key"
+    if ((provisioned > size)); then
+      alert "overcommit-$vg-$lv" "thin pool \`$vg/$lv\` is overcommitted: $(gib "$provisioned")G provisioned to guests but only $(gib "$size")G available (now ${data}% full)."
     fi
-  done < <(lvs --noheadings --units g --nosuffix --separator '|' \
+  done < <(lvs --noheadings --units b --nosuffix --separator '|' \
     -o vg_name,lv_name,lv_size,data_percent,metadata_percent --select 'segtype=thin-pool')
 
   while read -r pcent target; do
     pcent="${pcent%\%}"
-    key="fs-${target//\//_}"
     if ((pcent >= FS_WARN_PERCENT)); then
-      alert "$key" "filesystem \`$target\` is ${pcent}% full."
-    else
-      clear_alert "$key"
+      alert "fs-${target//\//_}" "filesystem \`$target\` is ${pcent}% full."
     fi
   done < <(df -l -x tmpfs -x devtmpfs -x fuse -x squashfs -x overlay --output=pcent,target | tail -n +2)
 }
