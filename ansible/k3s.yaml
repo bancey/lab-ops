@@ -5,6 +5,9 @@
     run_prep: true
     run_install: false
   hosts: "{{ passed_hosts }}"
+  # A cluster with a failed node isn't worth continuing with, and carrying on
+  # buries the real error under later, misleading ones.
+  any_errors_fatal: true
   become: true
   become_user: root
   become_method: sudo
@@ -106,9 +109,11 @@
       k8s_service_host: "{{ hostvars[single_control_plane_name]['ansible_host'] }}"
     when: k3s_server['tls-san'] is not defined
     delegate_to: localhost
+  # run_once runs on the first host still in the play, so a `when` on the
+  # master name skipped this silently if that wasn't a master. Delegate instead.
   - name: Fetch kubeconfig
-    when: "'master' in inventory_hostname"
     run_once: true
+    delegate_to: "{{ groups[passed_hosts] | select('search', 'master') | first }}"
     ansible.builtin.fetch:
       src: /etc/rancher/k3s/k3s.yaml
       dest: ./k3s-kubeconfig.yaml
