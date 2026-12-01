@@ -200,6 +200,10 @@ EOF
     sleep 5
   done
   k -n "$2" logs "job/$job" | sed 's/^/    /'
+  # Delete the finished pod but keep the Job: a completed Job keeps its succeeded status without
+  # its pod, so status still has its record. A leftover pod would keep referencing the old PVC,
+  # and pvc-protection would then block Flux from deleting that PVC when the switch PR merges.
+  k -n "$2" delete pods -l "job-name=$job" --wait=true >/dev/null
 }
 
 prepare() {
