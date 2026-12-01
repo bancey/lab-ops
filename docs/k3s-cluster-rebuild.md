@@ -38,7 +38,7 @@ Rules:
   so once it's set, leave it until you want the next rebuild.
 - Rebuilding is destructive for anything stored on the VM disks. Before using it, check the
   cluster keeps no state locally (all PVs on NFS, databases on the Ansible-managed clusters).
-  Wanda qualifies: its PVs are static NFS volumes on `10.151.14.15`, and it has no local storage class.
+  Wanda qualifies: app config is on the UNAS and media on its ZFS pool, both over NFS (`docs/wanda-storage.md`), and it has no local storage class.
 - The trigger lives in the `proxmox-vm` module (`terraform_data.rebuild` + `replace_triggered_by`),
   so non-k8s VMs can use it too by passing `rebuild_trigger`.
 - If a VM is hung (e.g. paused on an I/O error because storage filled), stop it on the Proxmox host
