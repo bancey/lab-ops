@@ -1,27 +1,23 @@
 #!/usr/bin/env bash
-# One-off: move wanda's app config from TrueNAS (static PVs) to the UNAS (unas-nfs-csi PVCs).
-# Full runbook: docs/wanda-storage.md.
+# One-off: copy wanda's app config from TrueNAS (static PVs) to the UNAS (unas-nfs-csi PVCs).
+# Full runbook: docs/wanda-storage.md. This script creates no Kubernetes objects of its own besides
+# the copy Jobs: the storage class and PVCs come from Flux (first PR), the switch to them from Flux
+# too (second PR).
 #
-#   prepare [app ...]  For each app: suspend its HelmRelease, scale it to 0, create the new UNAS
-#                      PVCs from kubernetes/apps/wanda/unas-config-pvcs.yaml, then rsync the old
-#                      config into the new PVC with a Job (old PVC mounted read-only).
-#                      Safe to re-run; the copy is an rsync --delete into the new PVC.
-#   finish [app ...]   After the PR is merged and Flux has applied it: resume each HelmRelease,
-#                      make sure the workload is scaled back up, and check it uses the new claim.
-#   abort [app ...]    Back out before merging: resume each HelmRelease. The apps come back on
-#                      their TrueNAS config, which this script never modifies.
+#   prepare [app ...]  Run after the first PR (storage class + PVCs) is applied. Checks each new PVC
+#                      is Flux-managed and Bound, then for each app: suspends its HelmRelease,
+#                      scales it to 0, and rsyncs the old config into the new PVC with a Job
+#                      (old PVC mounted read-only). Safe to re-run; it's an rsync --delete.
+#   finish [app ...]   Run after the second PR (switch the apps' claims) is applied: resumes each
+#                      HelmRelease, scales the app back up and checks it uses the new claim.
+#   abort [app ...]    Back out before the second PR: resumes each HelmRelease, so the app comes
+#                      back on its TrueNAS config, which this script never modifies.
 #
 # Apps: sonarr radarr prowlarr sabnzbd plex jellyfin seerr (default: all).
-# Needs: kubectl, jq, and the Wanda_K8S share on the UNAS (see the runbook).
+# Needs: kubectl, jq.
 # Env:  KUBE_CONTEXT (default wanda), COPY_TIMEOUT (default 2h).
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PVC_FILE="$REPO_ROOT/kubernetes/apps/wanda/unas-config-pvcs.yaml"
-STORAGE_CLASS_FILE="$REPO_ROOT/kubernetes/app-dependencies/config/nfs-storage-class.yaml"
-STORAGE_CLASS="unas-nfs-csi"
-# Must match the share patch in kubernetes/flux/clusters/wanda/app-dependencies.yaml.
-UNAS_SHARE="/var/nfs/shared/Wanda_K8S"
 CONTEXT="${KUBE_CONTEXT:-wanda}"
 COPY_TIMEOUT="${COPY_TIMEOUT:-2h}"
 COPY_IMAGE="alpine:3.24"
@@ -123,32 +119,20 @@ prepare() {
   local rows app ns hr workload old new
   rows="$(selected "$@")"
 
-  # The PR adds the storage class and PVCs, but this runs before it's merged, so create them now.
-  # Same field manager as Flux (kustomize-controller), so Flux adopts them cleanly after the merge.
-  if ! k get storageclass "$STORAGE_CLASS" >/dev/null 2>&1; then
-    log "Creating storage class $STORAGE_CLASS (share $UNAS_SHARE)"
-    k create --dry-run=client -o json -f "$STORAGE_CLASS_FILE" |
-      jq --arg name "$STORAGE_CLASS" --arg share "$UNAS_SHARE" \
-        '(if .kind == "List" then .items[] else . end) | select(.metadata.name == $name) | .parameters.share = $share' |
-      k apply --server-side --field-manager=kustomize-controller -f -
-  fi
-  if [[ "$(k get storageclass "$STORAGE_CLASS" -o jsonpath='{.parameters.share}')" != "$UNAS_SHARE" ]]; then
-    echo "error: storage class $STORAGE_CLASS exists but doesn't use $UNAS_SHARE" >&2
-    exit 1
-  fi
-
-  log "Creating UNAS PVCs from ${PVC_FILE#"$REPO_ROOT"/}"
-  k apply --server-side --field-manager=kustomize-controller -f "$PVC_FILE"
-
-  # Every new PVC must bind before any app goes down: a bad UNAS share fails here, with no downtime.
-  log "Waiting for the new PVCs to bind"
+  # The new PVCs come from Flux (first PR). Check them all before any app goes down, so a missing
+  # PR or a bad UNAS share fails here with no downtime.
+  log "Checking the new PVCs"
   while IFS="|" read -r app ns hr workload old new <&3; do
-    if ! k -n "$ns" wait --for=jsonpath='{.status.phase}'=Bound "pvc/$new" --timeout=3m >/dev/null; then
-      k -n "$ns" describe pvc "$new" | sed -n '/^Events:/,$p'
-      echo "error: $ns/$new didn't bind. Check the $UNAS_SHARE share exists on the UNAS and allows the k3s nodes (10.151.15.0/24)." >&2
+    if [[ -z "$(k -n "$ns" get pvc "$new" --ignore-not-found -o jsonpath='{.metadata.labels.kustomize\.toolkit\.fluxcd\.io/name}')" ]]; then
+      echo "error: $ns/$new doesn't exist or isn't managed by Flux. Merge the first PR (storage class + PVCs) and let Flux apply it." >&2
       exit 1
     fi
-    echo "    $ns/$new bound"
+    if [[ "$(k -n "$ns" get pvc "$new" -o jsonpath='{.status.phase}')" != "Bound" ]]; then
+      k -n "$ns" describe pvc "$new" | sed -n '/^Events:/,$p'
+      echo "error: $ns/$new isn't Bound. Check the Wanda_K8S share exists on the UNAS and allows the k3s nodes (10.151.15.0/24)." >&2
+      exit 1
+    fi
+    echo "    $ns/$new: Flux-managed, Bound"
   done 3<<<"$rows"
 
   while IFS="|" read -r app ns hr workload old new <&3; do
@@ -161,17 +145,18 @@ prepare() {
     copy_config "$app" "$ns" "$old" "$new"
   done 3<<<"$rows"
 
-  log "Copied. The apps stay down (HelmReleases suspended) until you merge the PR, let Flux apply it, and run: $0 finish $*"
+  log "Copied. The apps stay down (HelmReleases suspended) until you merge the second PR (switch claims), let Flux apply it, and run: $0 finish $*"
 }
 
 finish() {
-  local rows app ns hr workload old new manager claims
+  local rows app ns hr workload old new claims
   rows="$(selected "$@")"
   while IFS="|" read -r app ns hr workload old new <&3; do
-    # Flux labels what it manages; no label means the PR isn't merged/applied yet.
-    manager="$(k -n "$ns" get pvc "$new" -o jsonpath='{.metadata.labels.kustomize\.toolkit\.fluxcd\.io/name}')"
-    if [[ -z "$manager" ]]; then
-      echo "error: $ns/$new isn't managed by Flux yet. Merge the PR and wait for the cluster-apps Kustomization first." >&2
+    # The second PR changes the HelmRelease values to the new claim. Exact match, as the old claim
+    # names start with the new ones.
+    if ! k -n "$ns" get helmrelease "$hr" -o json |
+      jq -e --arg claim "$new" '[.spec.values | .. | strings] | any(. == $claim)' >/dev/null; then
+      echo "error: HelmRelease $ns/$hr doesn't reference $new yet. Merge the second PR (switch claims) and let Flux apply it." >&2
       exit 1
     fi
 
@@ -206,7 +191,7 @@ abort() {
       k -n "$ns" scale "$workload" --replicas=1 >/dev/null
     fi
   done 3<<<"$rows"
-  echo "The new UNAS PVCs were left in place; delete them if you're not retrying."
+  echo "The new UNAS PVCs are Flux-managed and stay; re-running prepare later overwrites their contents."
 }
 
 cmd="${1:-}"

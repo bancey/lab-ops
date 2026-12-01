@@ -19,7 +19,7 @@ spec:
       annotations:
         lbipam.cilium.io/ips: 10.151.24.161
     pms:
-      configExistingClaim: plex-config
+      configExistingClaim: plex-config-pvc-nfs-static
     extraVolumes:
       - name: data
         persistentVolumeClaim:

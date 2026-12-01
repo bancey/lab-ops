@@ -8,7 +8,7 @@ spec:
   values:
     persistence:
       config:
-        claimName: radarr-config
+        claimName: radarr-config-pvc-nfs-static
       data:
         claimName: radarr-data-pvc-nfs-static
 ---
@@ -21,7 +21,7 @@ spec:
   values:
     persistence:
       config:
-        claimName: sonarr-config
+        claimName: sonarr-config-pvc-nfs-static
       data:
         claimName: sonarr-data-pvc-nfs-static
 ---
@@ -34,7 +34,7 @@ spec:
   values:
     persistence:
       config:
-        claimName: prowlarr-config
+        claimName: prowlarr-config-pvc-nfs-static
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -45,6 +45,6 @@ spec:
   values:
     persistence:
       config:
-        claimName: sabnzbd-config
+        claimName: sabnzbd-config-pvc-nfs-static
       downloads:
         claimName: sabnzbd-downloads-pvc-nfs-static

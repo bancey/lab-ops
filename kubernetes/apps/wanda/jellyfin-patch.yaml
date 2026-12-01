@@ -13,8 +13,8 @@ spec:
           lbipam.cilium.io/ips: 10.151.24.162
     persistence:
       config:
-        existingClaim: jellyfin-config
+        existingClaim: jellyfin-config-pvc-nfs-static
       cache:
-        existingClaim: jellyfin-cache
+        existingClaim: jellyfin-cache-pvc-nfs-static
       media:
         existingClaim: jellyfin-media-pvc-nfs-static

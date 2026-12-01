@@ -14,50 +14,61 @@ so apps can write whatever uid they run as.
 
 Done once, December 2026. Kept here for the record and in case it needs re-running.
 
+It takes two PRs, so everything the cluster ends up with comes from Flux. The script only
+copies data between PVCs that Flux created.
+
+| Step | What | Downtime |
+|---|---|---|
+| 1. First PR: storage | Adds the `unas-nfs-csi` storage class (share `Wanda_K8S`) and the new config PVCs. Apps untouched. | None |
+| 2. `prepare` | For each app: suspend HelmRelease, scale to 0, rsync old config → new PVC | Starts |
+| 3. Second PR: switch | Points each app at its new PVC and removes the old static TrueNAS config PVs/PVCs | Ongoing |
+| 4. `finish` | Resumes each HelmRelease and checks the app is on its new claim | Ends |
+
 ### Before you start
 
 1. On the UNAS, create the **`Wanda_K8S`** share with NFS access for the k3s nodes (`10.151.15.0/24`),
    using the same NFS settings as `Tiny_K8S`. If its export path isn't `/var/nfs/shared/Wanda_K8S`,
-   update both the patch in `kubernetes/flux/clusters/wanda/app-dependencies.yaml` and `UNAS_SHARE`
-   in `scripts/migrate-wanda-config-to-unas.sh`.
+   update the patch in `kubernetes/flux/clusters/wanda/app-dependencies.yaml`.
 2. Have kubectl access to wanda as `lab-admins` (`docs/kubectl-access.md`), plus `jq`.
-3. Expect downtime for each app from the moment its copy starts until `finish`. Plex's config is the
-   largest and takes longest.
 
 ### Steps
 
-1. **Prepare.** Run this with the PR still unmerged:
+1. **Merge the first PR** (storage class + PVCs). Once Flux has applied it, every new PVC should be
+   `Bound`. If one isn't, the UNAS share is missing or doesn't allow the nodes, and nothing else has changed:
+
+   ```bash
+   kubectl --context wanda get pvc -A | grep unas-nfs-csi
+   ```
+
+2. **Prepare.** It checks that every new PVC is Flux-managed and `Bound` before taking anything down. Then,
+   app by app, it suspends the HelmRelease, scales the app to 0, and rsyncs the old config into the new PVC
+   with a Job (the old PVC is mounted read-only). To do one app at a time, list them: `prepare sonarr radarr`.
 
    ```bash
    ./scripts/migrate-wanda-config-to-unas.sh prepare
    ```
 
-   - Creates the `unas-nfs-csi` storage class and the new PVCs, and waits for all of them to bind.
-     If the UNAS share is wrong, it stops here, before anything goes down.
-   - Then, app by app: suspends the HelmRelease, scales the app to 0, and rsyncs the old config into
-     the new PVC with a Job (the old PVC is mounted read-only).
-   - To do one app at a time, list them: `prepare sonarr radarr`.
+3. **Merge the second PR** (switch claims) and let Flux apply it. The apps stay down, because their
+   HelmReleases are still suspended.
 
-2. **Merge the PR** and wait for Flux to apply it (`flux get kustomizations cluster-apps`, or watch
-   the Discord channel). The apps stay down, because their HelmReleases are still suspended.
-
-3. **Finish.** This resumes each HelmRelease, scales the app back up and checks that it's running on
-   the new claim:
+4. **Finish.** It checks each HelmRelease now references the new claim, then resumes it, scales the app
+   back up and confirms the pod is on the new PVC:
 
    ```bash
    ./scripts/migrate-wanda-config-to-unas.sh finish
    ```
 
-4. Check each app's UI: history, indexers, libraries and watched state should all be there.
+5. Check each app's UI: history, indexers, libraries and watched state should all be there.
 
-**Backing out before the merge:** `./scripts/migrate-wanda-config-to-unas.sh abort` resumes the apps
-on their TrueNAS config, which the script only ever reads.
+**Backing out before the second PR:** `./scripts/migrate-wanda-config-to-unas.sh abort` resumes the apps
+on their TrueNAS config, which the script only ever reads. The new PVCs stay, and a later `prepare`
+overwrites their contents.
 
-**After the merge:** Flux prunes the old static config PVs and PVCs. Their reclaim policy is `Retain`,
-so this deletes only the Kubernetes objects. The data stays in `/mnt/wanda-data/config` on the pool as
-a backup until you remove it.
+**After the second PR:** Flux prunes the old static config PVs and PVCs. Their reclaim policy is `Retain`,
+so this deletes only the Kubernetes objects. The data stays in `/mnt/wanda-data/config` on the pool as a
+backup until you remove it.
 
-The Jellyfin cache isn't copied, since it's regenerable, and the qBittorrent config PV was dropped
+The Jellyfin cache isn't copied, since it's regenerable, and the second PR drops the qBittorrent config PV
 (the app is disabled). Its data is still in `/mnt/wanda-data/config/qbittorrent`.
 
 ## Media pool on the wanda host (phase 2)

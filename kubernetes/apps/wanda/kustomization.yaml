@@ -4,6 +4,8 @@ resources:
   - unas-config-pvcs.yaml
   - plex-certs.yaml
   - plex-cert-converter-configmap.yaml
+  - plex-config-pv.yaml
+  - plex-config-pvc.yaml
   - plex-data-pv.yaml
   - plex-data-pvc.yaml
   - plex-data-private-pv.yaml
@@ -11,22 +13,38 @@ resources:
   - plex-keystore-secret.sops.yaml
   - ../base/plex
   - jellyfin-certs.yaml
+  - jellyfin-config-pv.yaml
+  - jellyfin-config-pvc.yaml
+  - jellyfin-cache-pv.yaml
+  - jellyfin-cache-pvc.yaml
   - jellyfin-media-pv.yaml
   - jellyfin-media-pvc.yaml
   - jellyfin-ingress-route.yaml
   - ../base/jellyfin
+  - sabnzbd-config-pv.yaml
+  - sabnzbd-config-pvc.yaml
   - sabnzbd-downloads-pv.yaml
   - sabnzbd-downloads-pvc.yaml
   - sabnzbd-certs.yaml
+  - sonarr-config-pv.yaml
+  - sonarr-config-pvc.yaml
   - sonarr-data-pv.yaml
   - sonarr-data-pvc.yaml
   - sonarr-certs.yaml
+  - radarr-config-pv.yaml
+  - radarr-config-pvc.yaml
   - radarr-data-pv.yaml
   - radarr-data-pvc.yaml
   - radarr-certs.yaml
+  - prowlarr-config-pv.yaml
+  - prowlarr-config-pvc.yaml
   - prowlarr-certs.yaml
   - mullvad-secret.sops.yaml
+  - qbittorrent-config-pv.yaml
+  - qbittorrent-config-pvc.yaml
   - ../base/acquisitions
+  - seerr-config-pv.yaml
+  - seerr-config-pvc.yaml
   - seerr-certs.yaml
   - ../base/seerr
   - ../base/monitoring
@@ -37,7 +55,6 @@ resources:
 patchesStrategicMerge:
   - plex-patch.yaml
   - jellyfin-patch.yaml
-  - seerr-patch.yaml
   - acquisitions-patch.yaml
   - victoria-logs-patch.yaml
   - victoria-metrics-patch.yaml
