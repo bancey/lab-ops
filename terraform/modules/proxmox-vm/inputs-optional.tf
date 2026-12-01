@@ -99,3 +99,26 @@ variable "rebuild_trigger" {
   description = "Arbitrary value; changing it destroys and recreates the VM. Leave null to never force a rebuild. Going back to null also counts as a change."
   default     = null
 }
+
+variable "cloud_init_network_config" {
+  type        = bool
+  description = <<-EOT
+    Supply our own cloud-init network config (static IP on the virtio NIC, matched by driver, no rename)
+    instead of the one Proxmox generates from ip_config. Needed for images whose initramfs
+    brings the NIC up before cloud-init can rename it (Ubuntu 26.04+). Changing this on an
+    existing VM makes cloud-init treat it as a new instance on its next boot.
+  EOT
+  default     = false
+}
+
+variable "dns_servers" {
+  type        = list(string)
+  description = "DNS servers for the VM, used when cloud_init_network_config is true."
+  default     = ["10.151.14.4", "10.151.14.5", "10.151.14.6"]
+}
+
+variable "dns_search_domains" {
+  type        = list(string)
+  description = "DNS search domains for the VM, used when cloud_init_network_config is true."
+  default     = ["bancey.local"]
+}

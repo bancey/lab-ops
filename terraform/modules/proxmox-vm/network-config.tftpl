@@ -1,0 +1,19 @@
+version: 2
+ethernets:
+  primary:
+    # Match by driver and don't rename. Proxmox's generated config names the
+    # NIC eth0 and renames it, which fails on images whose initramfs has
+    # already brought the NIC up as ens18 (Ubuntu 26.04 / dracut), leaving the
+    # first boot on a DHCP address. The driver matches whatever the NIC is
+    # called, including VMs that were already renamed to eth0.
+    match:
+      driver: virtio_net
+    dhcp4: false
+    addresses:
+      - ${ip_address}
+    routes:
+      - to: default
+        via: ${gateway}
+    nameservers:
+      addresses: ${jsonencode(dns_servers)}
+      search: ${jsonencode(dns_search_domains)}

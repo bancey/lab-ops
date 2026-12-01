@@ -14,7 +14,8 @@ resource "proxmox_virtual_environment_vm" "vm" {
   tags        = concat(["terraform"], var.tags)
 
   initialization {
-    user_data_file_id = proxmox_virtual_environment_file.cloud_config.id
+    user_data_file_id    = proxmox_virtual_environment_file.cloud_config.id
+    network_data_file_id = var.cloud_init_network_config ? proxmox_virtual_environment_file.network_config[0].id : null
     ip_config {
       ipv4 {
         address = var.ip_address
