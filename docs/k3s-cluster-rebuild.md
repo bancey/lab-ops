@@ -54,7 +54,7 @@ Runs on every pipeline run as the `housekeeping_ansible` stage.
 | Timer | When | What |
 |---|---|---|
 | `pve-housekeeping-trim.timer` | daily ~03:30 | `qm guest cmd <id> fstrim` for every running VM with the guest agent, `pct fstrim` for running CTs. Returns blocks the guests have freed to the LVM thin pool (VM disks use `discard=on`). |
-| `pve-housekeeping-check.timer` | hourly | Posts to Discord (the Gatus webhook) when a thin pool's data or metadata use is ≥ 80%, when a thin pool has more space provisioned to guests than it actually has, or when a local filesystem is ≥ 85%. The same alert repeats at most every 12h. |
+| `pve-housekeeping-check.timer` | hourly | Posts to Discord (the Gatus webhook) when a thin pool's data or metadata use is ≥ 80%, when a thin pool has more space provisioned to guests than it actually has, when a local filesystem is ≥ 85%, or when running guests are promised more than 90% of the host's RAM. The same alert repeats at most every 12h. |
 
 Run by hand: `pve-housekeeping.sh check` / `pve-housekeeping.sh trim`; logs with `journalctl -t pve-housekeeping`.
 
@@ -72,6 +72,14 @@ managed, serves NFS on `10.151.14.15`) 20G boot disk. In November 2026 the pool 
 The k3s disks are now 20G each (5 × 20G + 20G = 120G), so the pool can't be overcommitted.
 Check the total against the pool size before adding nodes or growing `disk_size`.
 The hourly check alerts if the pool becomes overcommitted again.
+
+**Memory.** The wanda host has 62G of RAM and TrueNAS is given 40G. In December 2026, the rebuilt k3s VMs
+(8G master + 4 × 6G workers) brought the total to 72G. The host ran out, and the kernel's OOM killer killed
+TrueNAS, the largest process, which took down every NFS mount on the cluster. Keep the total memory of
+running VMs under ~90% of host RAM (the hourly check alerts above that). The k3s nodes actually use 2–3G
+each. As a second line of defence, `housekeeping.yaml` attaches the `pve-oom-protect.sh` hookscript to
+the VMs listed in `pve_housekeeping_oom_protected_vms` (TrueNAS on wanda). It sets their `oom_score_adj`
+to -900, so the kernel kills a disposable k3s VM first.
 
 Why both: a thin-provisioned VM disk only grows on the host. Without a trim, blocks a guest
 has deleted (old images, logs) stay allocated in the pool, so several 40G disks can fill a

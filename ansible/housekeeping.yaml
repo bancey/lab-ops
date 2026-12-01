@@ -14,6 +14,13 @@
     pve_housekeeping_thinpool_warn_percent: 80
     pve_housekeeping_fs_warn_percent: 85
     pve_housekeeping_alert_cooldown_hours: 12
+    # Alert when running guests are promised more than this % of host RAM; the rest is for the host.
+    pve_housekeeping_memory_warn_percent: 90
+    # VMs the host's OOM killer should leave until last, per Proxmox host. These hold state that the
+    # rest depends on; everything else (e.g. k3s nodes) can be rebuilt. See pve-oom-protect.sh.
+    pve_housekeeping_oom_protected_vms:
+      wanda:
+        - 100 # truenas, the NFS server behind every wanda PV
     pve_housekeeping_discord_webhook_url: "{{ lookup('ansible.builtin.file', 'Discord-Gatus-Webhook-URL') | trim }}"
     pve_housekeeping_timers:
       trim:
@@ -57,6 +64,7 @@
           THINPOOL_WARN_PERCENT={{ pve_housekeeping_thinpool_warn_percent }}
           FS_WARN_PERCENT={{ pve_housekeeping_fs_warn_percent }}
           ALERT_COOLDOWN_HOURS={{ pve_housekeeping_alert_cooldown_hours }}
+          MEMORY_WARN_PERCENT={{ pve_housekeeping_memory_warn_percent }}
           DISCORD_WEBHOOK_URL={{ pve_housekeeping_discord_webhook_url | quote }}
       no_log: true
 
@@ -114,6 +122,43 @@
       # On a first run in check mode (PR builds) the units were never written,
       # and the systemd module fails on units that don't exist.
       when: not ansible_check_mode
+
+    - name: Install OOM protection hookscript
+      ansible.builtin.copy:
+        src: templates/pve-oom-protect.sh
+        dest: /var/lib/vz/snippets/pve-oom-protect.sh
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Read hookscript of protected VMs
+      ansible.builtin.command: qm config {{ item }}
+      register: oom_protected_config
+      changed_when: false
+      check_mode: false
+      loop: "{{ pve_housekeeping_oom_protected_vms[inventory_hostname] | default([]) }}"
+
+    # Only sets the hookscript when a VM has none, so a hookscript set by hand isn't replaced.
+    - name: Attach OOM protection hookscript to protected VMs
+      ansible.builtin.command: qm set {{ item.item }} --hookscript local:snippets/pve-oom-protect.sh
+      when: item.stdout is not search('(?m)^hookscript:')
+      loop: "{{ oom_protected_config.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    # The hookscript runs at VM start, so apply it now to protected VMs that are already running.
+    - name: Protect running protected VMs from the OOM killer now
+      ansible.builtin.shell: |
+        set -eu
+        pidfile=/var/run/qemu-server/{{ item }}.pid
+        [ -f "$pidfile" ] || exit 0
+        current="$(cat "/proc/$(cat "$pidfile")/oom_score_adj")"
+        [ "$current" = "-900" ] && exit 0
+        /var/lib/vz/snippets/pve-oom-protect.sh {{ item }} post-start
+        echo changed
+      register: oom_protect_now
+      changed_when: "'changed' in oom_protect_now.stdout"
+      loop: "{{ pve_housekeeping_oom_protected_vms[inventory_hostname] | default([]) }}"
 
 - name: k3s node housekeeping
   hosts: tiny_k3s_cluster,wanda_k3s_cluster

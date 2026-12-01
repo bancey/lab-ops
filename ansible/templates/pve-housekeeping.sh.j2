@@ -6,7 +6,8 @@
 #           blocks the guests have freed are handed back to the LVM thin pool.
 #           Disks need discard=on (the proxmox-vm Terraform module sets it).
 #   check - alert to Discord when a thin pool or local filesystem crosses its
-#           threshold, or a thin pool is promised more space than it has.
+#           threshold, a thin pool is promised more space than it has, or running
+#           guests are promised more RAM than the host can spare.
 #           The same alert is posted at most once per ALERT_COOLDOWN_HOURS, even if
 #           the condition clears and comes back in between.
 set -uo pipefail
@@ -86,6 +87,22 @@ check() {
       alert "fs-${target//\//_}" "filesystem \`$target\` is ${pcent}% full."
     fi
   done < <(df -l -x tmpfs -x devtmpfs -x fuse -x squashfs -x overlay --output=pcent,target | tail -n +2)
+
+  # RAM promised to running guests vs the host's RAM. Proxmox allows overcommitting, and when the
+  # host runs out the kernel kills the largest VM. On wanda that was TrueNAS, taking all NFS with it.
+  local total_mib promised_mib=0 id mem
+  total_mib="$(awk '/^MemTotal:/ { printf "%d", $2 / 1024 }' /proc/meminfo)"
+  for id in $(qm list | awk 'NR > 1 && $3 == "running" { print $1 }'); do
+    mem="$(qm config "$id" | awk '/^memory:/ { print $2 }')"
+    promised_mib=$((promised_mib + ${mem:-512}))
+  done
+  for id in $(pct list | awk 'NR > 1 && $2 == "running" { print $1 }'); do
+    mem="$(pct config "$id" | awk '/^memory:/ { print $2 }')"
+    promised_mib=$((promised_mib + ${mem:-512}))
+  done
+  if ((promised_mib * 100 > total_mib * MEMORY_WARN_PERCENT)); then
+    alert "memory-overcommit" "running guests are promised $((promised_mib / 1024))G of RAM, over ${MEMORY_WARN_PERCENT}% of the host's $((total_mib / 1024))G. If the host runs out, the kernel kills the largest VM."
+  fi
 }
 
 case "${1:-}" in
