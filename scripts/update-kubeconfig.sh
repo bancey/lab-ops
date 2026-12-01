@@ -23,10 +23,11 @@ OUT="${1:-$REPO_ROOT/kubernetes/kubeconfig.yaml}"
 OIDC_ISSUER_URL="https://login.microsoftonline.com/efc9b6c0-5193-43b1-a5a7-2ef3f29cd613/v2.0"
 OIDC_CLIENT_ID="aff85c5e-bc23-48cf-a00b-635674cb74c6"
 
-# Cluster name -> API server. Use an address in the server certificate's SANs.
-declare -A CLUSTERS=(
-  [tiny]="https://10.151.16.200:6443"
-  [wanda]="https://10.151.15.8:6443"
+# "name=API server" per cluster. Use an address in the server certificate's SANs. A plain array
+# rather than an associative one so this also runs on macOS's bash 3.2.
+CLUSTERS=(
+  "tiny=https://10.151.16.200:6443"
+  "wanda=https://10.151.15.8:6443"
 )
 
 for tool in curl kubectl openssl; do
@@ -37,8 +38,9 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export KUBECONFIG="$tmp/kubeconfig"
 
-for name in $(printf '%s\n' "${!CLUSTERS[@]}" | sort); do
-  server="${CLUSTERS[$name]}"
+for cluster in "${CLUSTERS[@]}"; do
+  name="${cluster%%=*}"
+  server="${cluster#*=}"
   # -k is unavoidable: this is how we obtain the CA in the first place (trust on first use).
   # Compare the fingerprint below with `openssl x509 -noout -fingerprint -sha256 -in
   # /var/lib/rancher/k3s/server/tls/server-ca.crt` on the control plane if in doubt.

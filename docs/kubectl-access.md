@@ -9,8 +9,15 @@ device can use the same copy.
 - **Who gets what:** `lab-admins` → `cluster-admin`, `lab-users` → read-only `view`
   (`ansible/templates/cluster-admins.yaml`). Change access by editing group membership in
   `terraform/environments/prod/entra.yaml`, not the kubeconfig.
-- **Revoking:** remove someone from the group. Their cached tokens stop working when they expire
-  (about an hour). Nothing secret is left on their devices.
+- **What lives on a device:** the kubeconfig itself has no secrets, and no shared client secret is handed
+  out. Once someone signs in, kubelogin does cache *their own* ID and refresh tokens on that device
+  (`~/.kube/cache/oidc-login`). Treat that cache like any other login session.
+- **Revoking access:** remove the person from the group. The API server reads groups from each ID token,
+  so the cached one keeps working until it expires (about an hour). After that, a refresh issues a token
+  without the group. To cut them off immediately, also revoke their Entra sessions (Entra admin center →
+  user → *Revoke sessions*), which invalidates refresh tokens.
+- **Retiring a device:** run `kubectl oidc-login clean` on it to delete its cached tokens. Group
+  changes don't remove them.
 - **Network:** the API servers are only reachable inside the lab, so connect Twingate/OpenZiti first.
 - **App registration:** `lab-kubernetes`. kubelogin is a *public client* using auth code + PKCE on
   `http://localhost:8000` (or `:18000` if that port is busy), so no client secret is involved.
@@ -28,7 +35,7 @@ device can use the same copy.
 2. Get the file, either from a checkout of this repo (`git pull` keeps it current) or straight from GitHub:
 
    ```bash
-   curl -fsSL -o ~/.kube/lab.yaml https://raw.githubusercontent.com/bancey/lab-ops/main/kubernetes/kubeconfig.yaml
+   curl -fsSL --create-dirs -o ~/.kube/lab.yaml https://raw.githubusercontent.com/bancey/lab-ops/main/kubernetes/kubeconfig.yaml
    ```
 
 3. Remove any old `tiny` / `wanda` entries from `~/.kube/config`, e.g. a copy of the k3s admin kubeconfig.
@@ -36,18 +43,32 @@ device can use the same copy.
    would silently keep using the old credential.
 
 4. Point `KUBECONFIG` at your own config **first**, then the shared file. kubectl writes context switches
-   to the first file, so the shared one is never modified.
+   to the first file in the list *that exists*. If `~/.kube/config` doesn't exist yet, kubectl would write
+   them into the shared file instead, so create a minimal one first (this leaves an existing file alone).
 
-   macOS / Linux (`~/.bashrc`, `~/.zshrc`):
+   macOS / Linux:
+
+   ```bash
+   [ -f ~/.kube/config ] || printf 'apiVersion: v1\nkind: Config\n' > ~/.kube/config
+   ```
+
+   Then add to `~/.bashrc` / `~/.zshrc`, and run it in your current shell too:
 
    ```bash
    export KUBECONFIG="$HOME/.kube/config:$HOME/.kube/lab.yaml"
    ```
 
-   Windows (PowerShell, persists for your user; note the `;` separator):
+   Windows (PowerShell; note the `;` separator):
+
+   ```powershell
+   if (-not (Test-Path "$HOME\.kube\config")) { Set-Content -Path "$HOME\.kube\config" -Value "apiVersion: v1`nkind: Config" }
+   ```
+
+   Persist `KUBECONFIG` for your user. That only affects new sessions, so set it for this one too:
 
    ```powershell
    [Environment]::SetEnvironmentVariable("KUBECONFIG", "$HOME\.kube\config;$HOME\.kube\lab.yaml", "User")
+   $env:KUBECONFIG = "$HOME\.kube\config;$HOME\.kube\lab.yaml"
    ```
 
    If you use the repo checkout instead of `~/.kube/lab.yaml`, point at `<checkout>/kubernetes/kubeconfig.yaml`.
