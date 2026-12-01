@@ -41,15 +41,26 @@ copies data between PVCs that Flux created.
    ```
 
 2. **Prepare.** It checks that every new PVC is Flux-managed and `Bound` before taking anything down. Then,
-   app by app, it suspends the HelmRelease, scales the app to 0, and rsyncs the old config into the new PVC
-   with a Job (the old PVC is mounted read-only). To do one app at a time, list them: `prepare sonarr radarr`.
+   app by app:
+   - suspends the HelmRelease and waits for any reconciliation already in flight to finish;
+   - scales the app to 0 and confirms its pods are gone;
+   - rsyncs the old config into the new PVC with a Job (the old PVC is mounted read-only);
+   - confirms the app stayed down during the copy, then marks the new PVC as copied.
 
    ```bash
    ./scripts/migrate-wanda-config-to-unas.sh prepare
    ```
 
-3. **Merge the second PR** (switch claims) and let Flux apply it. The apps stay down, because their
-   HelmReleases are still suspended.
+   You can do it in batches (`prepare sonarr radarr`, later `prepare plex`), but **every app must be copied
+   before step 3**. The second PR switches all of them at once, and any app not copied yet would start on an
+   empty config. Check with:
+
+   ```bash
+   ./scripts/migrate-wanda-config-to-unas.sh status
+   ```
+
+3. **Merge the second PR** (switch claims) only when `status` reports every app copied, then let Flux
+   apply it. The apps stay down, because their HelmRelease is still suspended.
 
 4. **Finish.** It checks each HelmRelease now references the new claim, then resumes it, scales the app
    back up and confirms the pod is on the new PVC:

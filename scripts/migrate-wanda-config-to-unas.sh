@@ -10,6 +10,8 @@
 #                      (old PVC mounted read-only). Safe to re-run; it's an rsync --delete.
 #   finish [app ...]   Run after the second PR (switch the apps' claims) is applied: resumes each
 #                      HelmRelease, scales the app back up and checks it uses the new claim.
+#   status             Shows which apps have been copied and are waiting. Every app must be copied
+#                      before the second PR is merged: it switches all of them at once.
 #   abort [app ...]    Back out before the second PR: resumes each HelmRelease, so the app comes
 #                      back on its TrueNAS config, which this script never modifies.
 #
@@ -18,6 +20,9 @@
 # Env:  KUBE_CONTEXT (default wanda), COPY_TIMEOUT (default 2h).
 set -euo pipefail
 
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PVC_FILE="$REPO_ROOT/kubernetes/apps/wanda/unas-config-pvcs.yaml"
+COPIED_ANNOTATION="lab-ops/config-copied-from"
 CONTEXT="${KUBE_CONTEXT:-wanda}"
 COPY_TIMEOUT="${COPY_TIMEOUT:-2h}"
 COPY_IMAGE="alpine:3.24"
@@ -56,16 +61,42 @@ set_suspend() { # namespace helmrelease true|false
   k -n "$1" patch helmrelease "$2" --type merge -p "{\"spec\":{\"suspend\":$3}}" >/dev/null
 }
 
+# Succeeds only when the workload is confirmed to have no pods. A failed query is an error, not
+# "zero replicas": copying while the app still writes its database would corrupt the copy.
+is_scaled_down() { # namespace workload
+  local out
+  if ! out="$(k -n "$1" get "$2" -o jsonpath='{.spec.replicas}/{.status.replicas}')"; then
+    echo "error: couldn't read $1/$2" >&2
+    exit 1
+  fi
+  # status.replicas is omitted (empty) once a Deployment has no pods.
+  [[ "$out" == "0/" || "$out" == "0/0" ]]
+}
+
 wait_scaled_down() { # namespace workload
   local i
   for i in $(seq 1 60); do
-    if [[ -z "$(k -n "$1" get "$2" -o jsonpath='{.status.replicas}' | tr -d 0)" ]]; then
-      return 0
-    fi
+    is_scaled_down "$1" "$2" && return 0
     sleep 5
   done
   echo "error: $1/$2 did not scale down within 5 minutes" >&2
-  return 1
+  exit 1
+}
+
+# Suspending a HelmRelease doesn't stop a reconciliation that's already running, which could
+# scale the app back up mid-copy. Wait for any in-flight one to finish first.
+wait_not_reconciling() { # namespace helmrelease
+  local i state
+  for i in $(seq 1 60); do
+    if ! state="$(k -n "$1" get helmrelease "$2" -o jsonpath='{.spec.suspend}/{.status.conditions[?(@.type=="Reconciling")].status}')"; then
+      echo "error: couldn't read HelmRelease $1/$2" >&2
+      exit 1
+    fi
+    [[ "$state" == "true/" || "$state" == "true/False" ]] && return 0
+    sleep 5
+  done
+  echo "error: HelmRelease $1/$2 is still reconciling after 5 minutes; not touching it" >&2
+  exit 1
 }
 
 copy_config() { # app namespace old_pvc new_pvc
@@ -119,33 +150,45 @@ prepare() {
   local rows app ns hr workload old new
   rows="$(selected "$@")"
 
-  # The new PVCs come from Flux (first PR). Check them all before any app goes down, so a missing
-  # PR or a bad UNAS share fails here with no downtime.
+  # The new PVCs come from Flux (first PR). Check every one in the file (including the Jellyfin
+  # cache, which isn't copied) before any app goes down, so a missing PR or a bad UNAS share fails
+  # here with no downtime.
   log "Checking the new PVCs"
-  while IFS="|" read -r app ns hr workload old new <&3; do
-    if [[ -z "$(k -n "$ns" get pvc "$new" --ignore-not-found -o jsonpath='{.metadata.labels.kustomize\.toolkit\.fluxcd\.io/name}')" ]]; then
-      echo "error: $ns/$new doesn't exist or isn't managed by Flux. Merge the first PR (storage class + PVCs) and let Flux apply it." >&2
+  local pvc pvcs
+  pvcs="$(k create --dry-run=client -f "$PVC_FILE" -o jsonpath='{.metadata.namespace}/{.metadata.name}{"\n"}')"
+  for pvc in $pvcs; do
+    if [[ -z "$(k -n "${pvc%/*}" get pvc "${pvc#*/}" --ignore-not-found -o jsonpath='{.metadata.labels.kustomize\.toolkit\.fluxcd\.io/name}')" ]]; then
+      echo "error: $pvc doesn't exist or isn't managed by Flux. Merge the first PR (storage class + PVCs) and let Flux apply it." >&2
       exit 1
     fi
-    if [[ "$(k -n "$ns" get pvc "$new" -o jsonpath='{.status.phase}')" != "Bound" ]]; then
-      k -n "$ns" describe pvc "$new" | sed -n '/^Events:/,$p'
-      echo "error: $ns/$new isn't Bound. Check the Wanda_K8S share exists on the UNAS and allows the k3s nodes (10.151.15.0/24)." >&2
+    if [[ "$(k -n "${pvc%/*}" get pvc "${pvc#*/}" -o jsonpath='{.status.phase}')" != "Bound" ]]; then
+      k -n "${pvc%/*}" describe pvc "${pvc#*/}" | sed -n '/^Events:/,$p'
+      echo "error: $pvc isn't Bound. Check the Wanda_K8S share exists on the UNAS and allows the k3s nodes (10.151.15.0/24)." >&2
       exit 1
     fi
-    echo "    $ns/$new: Flux-managed, Bound"
-  done 3<<<"$rows"
+    echo "    $pvc: Flux-managed, Bound"
+  done
 
   while IFS="|" read -r app ns hr workload old new <&3; do
     log "$app: suspend HelmRelease, scale $workload to 0"
     set_suspend "$ns" "$hr" true
+    wait_not_reconciling "$ns" "$hr"
     k -n "$ns" scale "$workload" --replicas=0 >/dev/null
     wait_scaled_down "$ns" "$workload"
 
     log "$app: copying $old -> $new"
     copy_config "$app" "$ns" "$old" "$new"
+
+    # If anything scaled the app back up during the copy, the copy may be inconsistent.
+    if ! is_scaled_down "$ns" "$workload"; then
+      echo "error: $ns/$workload came back up during the copy. Its HelmRelease is still suspended; scale it to 0 and re-run: $0 prepare $app" >&2
+      exit 1
+    fi
+    k -n "$ns" annotate pvc "$new" --overwrite "$COPIED_ANNOTATION=$old@$(date -u +%Y-%m-%dT%H:%M:%SZ)" >/dev/null
   done 3<<<"$rows"
 
-  log "Copied. The apps stay down (HelmReleases suspended) until you merge the second PR (switch claims), let Flux apply it, and run: $0 finish $*"
+  status
+  log "The copied apps stay down (HelmReleases suspended). Once every app shows 'copied', merge the second PR (switch claims), let Flux apply it, and run: $0 finish"
 }
 
 finish() {
@@ -180,6 +223,30 @@ finish() {
   done 3<<<"$rows"
 }
 
+# Every app must be copied before the second PR: it switches all of them at once.
+status() {
+  local app ns hr workload old new copied suspended pending=()
+  log "Migration status"
+  while IFS="|" read -r app ns hr workload old new <&3; do
+    copied="$(k -n "$ns" get pvc "$new" --ignore-not-found -o jsonpath="{.metadata.annotations.$COPIED_ANNOTATION}")"
+    suspended="$(k -n "$ns" get helmrelease "$hr" -o jsonpath='{.spec.suspend}')"
+    if [[ -n "$copied" && "$suspended" == "true" ]]; then
+      printf '    %-9s copied (%s), waiting for the switch\n' "$app" "$copied"
+    else
+      printf '    %-9s NOT copied\n' "$app"
+      pending+=("$app")
+    fi
+  done 3< <(selected)
+  if ((${#pending[@]})); then
+    echo
+    echo "Don't merge the second PR yet: it switches every app, and these would start on empty config: ${pending[*]}"
+    echo "Copy them with: $0 prepare ${pending[*]}"
+  else
+    echo
+    echo "All apps copied. Merge the second PR, let Flux apply it, then run: $0 finish"
+  fi
+}
+
 abort() {
   local rows app ns hr workload old new
   rows="$(selected "$@")"
@@ -197,7 +264,7 @@ abort() {
 cmd="${1:-}"
 shift || true
 case "$cmd" in
-  prepare | finish | abort) "$cmd" "$@" ;;
+  prepare | finish | abort | status) "$cmd" "$@" ;;
   *)
     sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
