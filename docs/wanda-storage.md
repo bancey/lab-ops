@@ -20,7 +20,7 @@ copies data between PVCs that Flux created.
 | Step | What | Downtime |
 |---|---|---|
 | 1. First PR: storage | Adds the `unas-nfs-csi` storage class (share `Wanda_K8S`) and the new config PVCs. Apps untouched. | None |
-| 2. `prepare` | For each app: suspend HelmRelease, scale to 0, rsync old config → new PVC | Starts |
+| 2. `prepare` | For each app: suspend HelmRelease, scale to 0, copy old config → new PVC and verify it | Starts |
 | 3. Second PR: switch | Points each app at its new PVC and removes the old static TrueNAS config PVs/PVCs | Ongoing |
 | 4. `finish` | Resumes each HelmRelease and checks the app is on its new claim | Ends |
 
@@ -44,7 +44,8 @@ copies data between PVCs that Flux created.
    app by app:
    - suspends the HelmRelease and waits for any reconciliation already in flight to finish;
    - scales the app to 0 and confirms its pods are gone;
-   - rsyncs the old config into the new PVC with a Job (the old PVC is mounted read-only);
+   - copies the old config into the new PVC with a Job (the old PVC is mounted read-only), then checks
+     every path and file size matches;
    - confirms the app stayed down during the copy, then marks the new PVC as copied.
 
    ```bash

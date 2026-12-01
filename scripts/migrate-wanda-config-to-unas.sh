@@ -6,8 +6,9 @@
 #
 #   prepare [app ...]  Run after the first PR (storage class + PVCs) is applied. Checks each new PVC
 #                      is Flux-managed and Bound, then for each app: suspends its HelmRelease,
-#                      scales it to 0, and rsyncs the old config into the new PVC with a Job
-#                      (old PVC mounted read-only). Safe to re-run; it's an rsync --delete.
+#                      scales it to 0, and copies the old config into the new PVC with a Job
+#                      (old PVC mounted read-only), verifying every file afterwards. Safe to
+#                      re-run: the Job empties the new PVC first, so it always ends up an exact copy.
 #   finish [app ...]   Run after the second PR (switch the apps' claims) is applied: resumes each
 #                      HelmRelease, scales the app back up and checks it uses the new claim.
 #   status             Shows which apps have been copied and are waiting. Every app must be copied
@@ -117,18 +118,31 @@ spec:
     spec:
       restartPolicy: Never
       containers:
-        - name: rsync
+        - name: copy
           image: $COPY_IMAGE
           command: ["/bin/sh", "-c"]
           args:
             - |
-              set -e
-              apk add --no-cache rsync >/dev/null
+              set -euo pipefail
               echo "source: \$(du -sh /old | cut -f1), \$(find /old | wc -l) entries"
-              # -rltp, not -a: both exports squash every client to a single owner, so owners
-              # and groups can't be (and needn't be) preserved.
-              rsync -rltp --delete --info=stats1 /old/ /new/
-              echo "copied: \$(du -sh /new | cut -f1), \$(find /new | wc -l) entries"
+              # busybox tar, not rsync: the rsync in alpine:3.24 (3.5.2) hangs forever, even on a
+              # local single-file copy. -o skips restoring owners, which both exports squash anyway
+              # (to 3001 on TrueNAS, 977:988 on the UNAS); modes and mtimes are kept.
+              # Empty the destination first so a re-run gives an exact copy (/old is read-only).
+              find /new -mindepth 1 -delete
+              tar -C /old -cf - . | tar -C /new -xof -
+              # Verify: same paths, and same size for every regular file.
+              (cd /old && find . | sort) >/tmp/old.paths
+              (cd /new && find . | sort) >/tmp/new.paths
+              (cd /old && find . -type f -exec stat -c '%s %n' {} + | sort -k2) >/tmp/old.sizes
+              (cd /new && find . -type f -exec stat -c '%s %n' {} + | sort -k2) >/tmp/new.sizes
+              if ! diff /tmp/old.paths /tmp/new.paths >/dev/null || ! diff /tmp/old.sizes /tmp/new.sizes >/dev/null; then
+                echo "verification FAILED; first differences:"
+                diff /tmp/old.paths /tmp/new.paths | head -10 || true
+                diff /tmp/old.sizes /tmp/new.sizes | head -10 || true
+                exit 1
+              fi
+              echo "copied and verified: \$(du -sh /new | cut -f1), \$(wc -l </tmp/new.paths) entries, \$(wc -l </tmp/new.sizes) files"
           volumeMounts:
             - { name: old, mountPath: /old, readOnly: true }
             - { name: new, mountPath: /new }
