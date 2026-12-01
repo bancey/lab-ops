@@ -58,6 +58,15 @@ selected() {
   done
 }
 
+timeout_seconds() { # e.g. 90s, 30m, 2h -> seconds
+  case "$1" in
+    *h) echo $((${1%h} * 3600)) ;;
+    *m) echo $((${1%m} * 60)) ;;
+    *s) echo "${1%s}" ;;
+    *) echo "$1" ;;
+  esac
+}
+
 set_suspend() { # namespace helmrelease true|false
   k -n "$1" patch helmrelease "$2" --type merge -p "{\"spec\":{\"suspend\":$3}}" >/dev/null
 }
@@ -65,13 +74,24 @@ set_suspend() { # namespace helmrelease true|false
 # Succeeds only when the workload is confirmed to have no pods. A failed query is an error, not
 # "zero replicas": copying while the app still writes its database would corrupt the copy.
 is_scaled_down() { # namespace workload
-  local out
-  if ! out="$(k -n "$1" get "$2" -o jsonpath='{.spec.replicas}/{.status.replicas}')"; then
+  local json selector pods
+  if ! json="$(k -n "$1" get "$2" -o json)"; then
     echo "error: couldn't read $1/$2" >&2
     exit 1
   fi
-  # status.replicas is omitted (empty) once a Deployment has no pods.
-  [[ "$out" == "0/" || "$out" == "0/0" ]]
+  [[ "$(jq -r '.spec.replicas' <<<"$json")" == "0" ]] || return 1
+  # Count the workload's pods directly. status.replicas leaves out Terminating pods, and an app
+  # still shutting down keeps writing (Prowlarr's final log lines broke a copy's verification).
+  selector="$(jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")' <<<"$json")"
+  if [[ -z "$selector" ]]; then
+    echo "error: $1/$2 has no matchLabels selector" >&2
+    exit 1
+  fi
+  if ! pods="$(k -n "$1" get pods -l "$selector" -o name)"; then
+    echo "error: couldn't list pods for $1/$2" >&2
+    exit 1
+  fi
+  [[ -z "$pods" ]]
 }
 
 wait_scaled_down() { # namespace workload
@@ -152,11 +172,20 @@ spec:
         - name: new
           persistentVolumeClaim: { claimName: $4 }
 EOF
-  if ! k -n "$2" wait --for=condition=complete "job/$job" --timeout="$COPY_TIMEOUT" >/dev/null; then
-    k -n "$2" logs "job/$job" --tail=50 || true
-    echo "error: copy for $1 failed or timed out; its HelmRelease stays suspended at 0 replicas" >&2
-    return 1
-  fi
+  # Wait for the Job to succeed *or* fail (waiting on "complete" alone sits out the whole timeout
+  # when the copy or its verification fails).
+  local deadline result
+  deadline=$(($(date +%s) + $(timeout_seconds "$COPY_TIMEOUT")))
+  while :; do
+    result="$(k -n "$2" get "job/$job" -o jsonpath='{.status.succeeded}/{.status.failed}')"
+    [[ "$result" == 1/* ]] && break
+    if [[ "$result" == */[1-9]* ]] || (($(date +%s) > deadline)); then
+      k -n "$2" logs "job/$job" --tail=50 || true
+      echo "error: copy for $1 failed or timed out; its HelmRelease stays suspended at 0 replicas. Re-run: $0 prepare $1" >&2
+      exit 1
+    fi
+    sleep 5
+  done
   k -n "$2" logs "job/$job" | sed 's/^/    /'
 }
 
