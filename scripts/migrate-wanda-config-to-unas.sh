@@ -11,8 +11,11 @@
 #                      re-run: the Job empties the new PVC first, so it always ends up an exact copy.
 #   finish [app ...]   Run after the second PR (switch the apps' claims) is applied: resumes each
 #                      HelmRelease, scales the app back up and checks it uses the new claim.
-#   status             Shows which apps have been copied and are waiting. Every app must be copied
-#                      before the second PR is merged: it switches all of them at once.
+#   status             Shows each app's copy, whether it's held (suspended and down), and whether
+#                      it's ready to switch. Every app must be ready before the second PR is merged:
+#                      it switches all of them at once.
+#   hold [app ...]     Re-suspend apps whose copy has already succeeded and make sure they're down,
+#                      without copying again.
 #   abort [app ...]    Back out before the second PR: resumes each HelmRelease, so the app comes
 #                      back on its TrueNAS config, which this script never modifies.
 #
@@ -23,7 +26,10 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PVC_FILE="$REPO_ROOT/kubernetes/apps/wanda/unas-config-pvcs.yaml"
-COPIED_ANNOTATION="lab-ops/config-copied-from"
+# kubectl's own field managers get stripped by kustomize-controller when it re-applies the
+# Kustomization (that silently un-suspended every app once). The Flux CLI's manager is the one it
+# deliberately leaves alone, which is how `flux suspend` survives; use it for our patches too.
+FIELD_MANAGER="flux-client-side-apply"
 CONTEXT="${KUBE_CONTEXT:-wanda}"
 COPY_TIMEOUT="${COPY_TIMEOUT:-2h}"
 COPY_IMAGE="alpine:3.24"
@@ -68,7 +74,13 @@ timeout_seconds() { # e.g. 90s, 30m, 2h -> seconds
 }
 
 set_suspend() { # namespace helmrelease true|false
-  k -n "$1" patch helmrelease "$2" --type merge -p "{\"spec\":{\"suspend\":$3}}" >/dev/null
+  k -n "$1" patch helmrelease "$2" --field-manager="$FIELD_MANAGER" --type merge \
+    -p "{\"spec\":{\"suspend\":$3}}" >/dev/null
+}
+
+request_reconcile() { # namespace helmrelease
+  k -n "$1" annotate helmrelease "$2" --field-manager="$FIELD_MANAGER" --overwrite \
+    "reconcile.fluxcd.io/requestedAt=$(date +%s)" >/dev/null
 }
 
 # Succeeds only when the workload is confirmed to have no pods. A failed query is an error, not
@@ -132,8 +144,9 @@ metadata:
   labels:
     app.kubernetes.io/part-of: migrate-wanda-config-to-unas
 spec:
+  # No TTL: the succeeded Job is the record that this app was copied (status reads it), so it's
+  # kept until finish. Jobs aren't Flux-managed, and their pod spec can't be changed afterwards.
   backoffLimit: 0
-  ttlSecondsAfterFinished: 86400
   template:
     spec:
       restartPolicy: Never
@@ -227,11 +240,10 @@ prepare() {
       echo "error: $ns/$workload came back up during the copy. Its HelmRelease is still suspended; scale it to 0 and re-run: $0 prepare $app" >&2
       exit 1
     fi
-    k -n "$ns" annotate pvc "$new" --overwrite "$COPIED_ANNOTATION=$old@$(date -u +%Y-%m-%dT%H:%M:%SZ)" >/dev/null
   done 3<<<"$rows"
 
   status
-  log "The copied apps stay down (HelmReleases suspended). Once every app shows 'copied', merge the second PR (switch claims), let Flux apply it, and run: $0 finish"
+  log "The copied apps stay down (HelmReleases suspended). Once every app shows 'ready', merge the second PR (switch claims), let Flux apply it, and run: $0 finish"
 }
 
 finish() {
@@ -248,7 +260,7 @@ finish() {
 
     log "$app: resume HelmRelease and reconcile"
     set_suspend "$ns" "$hr" false
-    k -n "$ns" annotate helmrelease "$hr" --overwrite "reconcile.fluxcd.io/requestedAt=$(date +%s)" >/dev/null
+    request_reconcile "$ns" "$hr"
     k -n "$ns" wait --for=condition=Ready "helmrelease/$hr" --timeout=10m >/dev/null
 
     # Helm normally restores the replica count; make sure, as it was scaled to 0 by hand.
@@ -263,31 +275,85 @@ finish() {
       exit 1
     fi
     echo "    $app is running on $new"
+    k -n "$ns" delete job "migrate-config-$app" --ignore-not-found >/dev/null
   done 3<<<"$rows"
 }
 
-# Every app must be copied before the second PR: it switches all of them at once.
+# Succeeds when this app's copy Job exists, succeeded, and copied old -> new.
+copy_succeeded() { # app namespace old_pvc new_pvc
+  local job
+  job="$(k -n "$2" get job "migrate-config-$1" --ignore-not-found -o json)"
+  [[ -n "$job" ]] && jq -e --arg old "$3" --arg new "$4" '
+    .status.succeeded == 1 and
+    ([.spec.template.spec.volumes[] | select(.name == "old") | .persistentVolumeClaim.claimName][0] == $old) and
+    ([.spec.template.spec.volumes[] | select(.name == "new") | .persistentVolumeClaim.claimName][0] == $new)
+  ' <<<"$job" >/dev/null
+}
+
+# Every app must be ready before the second PR: it switches all of them at once.
 status() {
-  local app ns hr workload old new copied suspended pending=()
+  local app ns hr workload old new copied held when pending=()
   log "Migration status"
   while IFS="|" read -r app ns hr workload old new <&3; do
-    copied="$(k -n "$ns" get pvc "$new" --ignore-not-found -o jsonpath="{.metadata.annotations.$COPIED_ANNOTATION}")"
-    suspended="$(k -n "$ns" get helmrelease "$hr" -o jsonpath='{.spec.suspend}')"
-    if [[ -n "$copied" && "$suspended" == "true" ]]; then
-      printf '    %-9s copied (%s), waiting for the switch\n' "$app" "$copied"
+    if copy_succeeded "$app" "$ns" "$old" "$new"; then
+      when="$(k -n "$ns" get job "migrate-config-$app" -o jsonpath='{.status.completionTime}')"
+      copied="copied $when"
     else
-      printf '    %-9s NOT copied\n' "$app"
-      pending+=("$app")
+      copied="NOT copied"
+    fi
+    if [[ "$(k -n "$ns" get helmrelease "$hr" -o jsonpath='{.spec.suspend}')" == "true" ]] && is_scaled_down "$ns" "$workload"; then
+      held="held"
+    else
+      held="NOT held"
+    fi
+    if [[ "$copied" == copied* && "$held" == "held" ]]; then
+      printf '    %-9s ready     (%s, suspended, no pods)\n' "$app" "$copied"
+    else
+      printf '    %-9s NOT ready (%s, %s)\n' "$app" "$copied" "$held"
+      pending+=("$app|$copied|$held")
     fi
   done 3< <(selected)
-  if ((${#pending[@]})); then
-    echo
-    echo "Don't merge the second PR yet: it switches every app, and these would start on empty config: ${pending[*]}"
-    echo "Copy them with: $0 prepare ${pending[*]}"
-  else
-    echo
-    echo "All apps copied. Merge the second PR, let Flux apply it, then run: $0 finish"
+
+  echo
+  if ((${#pending[@]} == 0)); then
+    echo "All apps ready. Merge the second PR, let Flux apply it, then run: $0 finish"
+    return
   fi
+  local p to_copy=() to_hold=()
+  for p in "${pending[@]}"; do
+    IFS="|" read -r app copied held <<<"$p"
+    if [[ "$copied" == "NOT copied" ]]; then to_copy+=("$app"); else to_hold+=("$app"); fi
+  done
+  echo "Don't merge the second PR yet: it switches every app at once."
+  ((${#to_copy[@]})) && echo "  Copy:  $0 prepare ${to_copy[*]}"
+  if ((${#to_hold[@]})); then
+    echo "  Hold:  $0 hold ${to_hold[*]}"
+    echo "         (copied but no longer suspended/down. Only hold if the app hasn't run since its copy;"
+    echo "          if it has, its old config may have changed, so copy it again with prepare.)"
+  fi
+  return 0
+}
+
+hold() {
+  local rows app ns hr workload old new
+  rows="$(selected "$@")"
+  while IFS="|" read -r app ns hr workload old new <&3; do
+    if ! copy_succeeded "$app" "$ns" "$old" "$new"; then
+      echo "error: $app has no successful copy; use: $0 prepare $app" >&2
+      exit 1
+    fi
+    log "$app: suspend HelmRelease, make sure $workload is down"
+    # Jobs from earlier versions of this script expire after 24h; keep this one as the record.
+    if [[ -n "$(k -n "$ns" get job "migrate-config-$app" -o jsonpath='{.spec.ttlSecondsAfterFinished}')" ]]; then
+      k -n "$ns" patch job "migrate-config-$app" --type json \
+        -p '[{"op":"remove","path":"/spec/ttlSecondsAfterFinished"}]' >/dev/null
+    fi
+    set_suspend "$ns" "$hr" true
+    wait_not_reconciling "$ns" "$hr"
+    k -n "$ns" scale "$workload" --replicas=0 >/dev/null
+    wait_scaled_down "$ns" "$workload"
+  done 3<<<"$rows"
+  status
 }
 
 abort() {
@@ -296,7 +362,7 @@ abort() {
   while IFS="|" read -r app ns hr workload old new <&3; do
     log "$app: resume HelmRelease (back on $old)"
     set_suspend "$ns" "$hr" false
-    k -n "$ns" annotate helmrelease "$hr" --overwrite "reconcile.fluxcd.io/requestedAt=$(date +%s)" >/dev/null
+    request_reconcile "$ns" "$hr"
     if [[ "$(k -n "$ns" get "$workload" -o jsonpath='{.spec.replicas}')" == "0" ]]; then
       k -n "$ns" scale "$workload" --replicas=1 >/dev/null
     fi
@@ -307,9 +373,9 @@ abort() {
 cmd="${1:-}"
 shift || true
 case "$cmd" in
-  prepare | finish | abort | status) "$cmd" "$@" ;;
+  prepare | finish | abort | status | hold) "$cmd" "$@" ;;
   *)
-    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,/^# Env/p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
