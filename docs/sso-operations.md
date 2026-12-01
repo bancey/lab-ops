@@ -100,7 +100,7 @@ by the next apply.
 | Traefik dashboard | forwardAuth `chain-admins`, replacing the basic-auth secret |
 | Grafana | native OIDC, groups mapped to Admin/Viewer |
 | Vikunja, Paperless-ngx | native OIDC |
-| Headlamp, kubectl | native OIDC (pre-existing) |
+| Headlamp, kubectl | native OIDC (pre-existing); kubectl via kubelogin and the shared `kubernetes/kubeconfig.yaml`, see `docs/kubectl-access.md` |
 | Proxmox | native OIDC realm |
 | Gatus | native OIDC |
 | Ziti Admin Console | native OIDC (`entra` ext-jwt-signer, `lab-openziti`); reachable over OpenZiti only, admin rights from `openziti_admins`, see `docs/openziti.md` |

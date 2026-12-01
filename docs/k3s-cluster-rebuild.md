@@ -21,6 +21,8 @@ Merging that to `main` runs the `<cluster>_virtual_machines` pipeline stage, whi
    whenever the VMs are: OS prep, k3s install, Cilium, then Flux bootstrap (`gotk-components`,
    SOPS Age key, deploy key, `flux-cluster.yaml`).
 3. Flux then reconciles everything under `kubernetes/flux/clusters/<cluster>`.
+4. Afterwards, run `./scripts/update-kubeconfig.sh` and commit the result. The rebuild created a new
+   cluster CA, and the shared kubeconfig needs it (see `docs/kubectl-access.md`).
 
 The PR run shows the plan, so check it lists only the intended cluster's VMs as replaced.
 
