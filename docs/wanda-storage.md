@@ -226,11 +226,13 @@ Once the apps have run happily for a week or two:
    from `local-lvm`:
 
    ```bash
-   cfg="$(qm config 100)" && ! grep -q /dev/disk/by-id <<<"$cfg" && qm destroy 100
+   cfg="$(qm config 100)" && { grep -qE '^(scsi|sata|ide|virtio)[0-9]+: /dev/' <<<"$cfg"; [ $? -eq 1 ]; } && qm destroy 100
    ```
 
-   It only deletes the VM if it could read the config and no passed-through disk is left in it.
-   If nothing happens, run `qm config 100` and detach the disks first (step 2).
+   It only deletes the VM if it could read the config and found no disk passed through from a
+   `/dev/` path. The data disks were `scsi1`–`scsi4` on `/dev/disk/by-id/ata-ST8000NM0045-…`.
+   `grep` exits 1 only when nothing matches. An error exits 2, which also stops the delete. If
+   nothing happens, run `qm config 100` and detach the disks first (step 2).
 2. Give its RAM back to the k3s VMs if they need it, and remove VM 100 from any OOM protection list.
 3. Optionally free space on the pool: `wanda-data/.system` (TrueNAS's own data), and
    `wanda-data/config` / `wanda-data/nfs-nobody` (the pre-UNAS app config, kept as a backup).
