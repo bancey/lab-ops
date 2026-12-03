@@ -124,12 +124,17 @@ Prowlarr and Seerr don't mount media.
    cp /etc/pve/qemu-server/100.conf /root/truenas-100.conf.bak
    ```
 
-**1. Stop the media apps.** Suspend each HelmRelease so Flux doesn't scale it back up, then
-scale it to 0:
+**1. Stop the media apps.** Suspend each HelmRelease so Flux doesn't scale it back up. Suspending
+doesn't cancel a Helm upgrade that's already running, and one could put the replicas back after
+you scale down. So wait for any in progress to finish, then scale each app to 0:
 
 ```bash
 for app in acquisition/sonarr acquisition/radarr acquisition/sabnzbd plex/plex jellyfin/jellyfin; do
   flux --context wanda suspend helmrelease -n "${app%/*}" "${app#*/}"
+  until [ "$(kubectl --context wanda -n "${app%/*}" get helmrelease "${app#*/}" \
+      -o jsonpath='{.status.conditions[?(@.type=="Reconciling")].status}')" != True ]; do
+    echo "waiting for $app to finish reconciling"; sleep 5
+  done
 done
 kubectl --context wanda -n acquisition scale deployment sonarr-xarr radarr-xarr sabnzbd --replicas=0
 kubectl --context wanda -n plex scale statefulset plex-plex-media-server --replicas=0
@@ -221,10 +226,11 @@ Once the apps have run happily for a week or two:
    from `local-lvm`:
 
    ```bash
-   qm config 100 | grep -c ata-ST8000 ; qm destroy 100
+   cfg="$(qm config 100)" && ! grep -q /dev/disk/by-id <<<"$cfg" && qm destroy 100
    ```
 
-   The first command must print `0`. If not, the disks are still attached, so stop.
+   It only deletes the VM if it could read the config and no passed-through disk is left in it.
+   If nothing happens, run `qm config 100` and detach the disks first (step 2).
 2. Give its RAM back to the k3s VMs if they need it, and remove VM 100 from any OOM protection list.
 3. Optionally free space on the pool: `wanda-data/.system` (TrueNAS's own data), and
    `wanda-data/config` / `wanda-data/nfs-nobody` (the pre-UNAS app config, kept as a backup).

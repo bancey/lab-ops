@@ -204,6 +204,11 @@
         - /etc/systemd/system/nfs-server.service.d
         - /etc/exports.d
 
+    # zfs-mount.service succeeds even if the pool failed to import at boot. Then the export
+    # paths would be plain directories on the root disk, and the apps would write media there,
+    # hidden later under the pool's mount. So refuse to start NFS unless each export is a
+    # mounted ZFS dataset (findmnt exits 1 when nothing matches). The apps then wait on their
+    # hard NFS mounts instead. Start nfs-server by hand once the pool is back.
     - name: Start NFS only once the pool is mounted
       ansible.builtin.copy:
         dest: /etc/systemd/system/nfs-server.service.d/zfs.conf
@@ -215,6 +220,11 @@
           [Unit]
           Requires=zfs-mount.service
           After=zfs-mount.service
+
+          [Service]
+          {% for export in wanda_media_exports %}
+          ExecStartPre=/usr/bin/findmnt --mountpoint {{ export.path }} --types zfs
+          {% endfor %}
       notify: Reload systemd
 
     - name: Write NFS exports
