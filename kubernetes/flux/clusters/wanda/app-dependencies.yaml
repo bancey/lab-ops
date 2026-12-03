@@ -102,3 +102,23 @@ spec:
       target:
         kind: StorageClass
         name: unas-nfs-csi
+    # TrueNAS's old dynamic config storage classes. Nothing on wanda uses them any more, and
+    # the media pool on the host only exports the media datasets.
+    - patch: |
+        $patch: delete
+        apiVersion: storage.k8s.io/v1
+        kind: StorageClass
+        metadata:
+          name: config-nfs-csi
+      target:
+        kind: StorageClass
+        name: config-nfs-csi
+    - patch: |
+        $patch: delete
+        apiVersion: storage.k8s.io/v1
+        kind: StorageClass
+        metadata:
+          name: nobody-nfs-csi
+      target:
+        kind: StorageClass
+        name: nobody-nfs-csi

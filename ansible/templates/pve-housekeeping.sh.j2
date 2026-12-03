@@ -5,8 +5,9 @@
 #   trim  - fstrim every running VM (via the QEMU guest agent) and container so
 #           blocks the guests have freed are handed back to the LVM thin pool.
 #           Disks need discard=on (the proxmox-vm Terraform module sets it).
-#   check - alert to Discord when a thin pool or local filesystem crosses its
-#           threshold, or a thin pool is promised more space than it has.
+#   check - alert to Discord when a thin pool, ZFS pool or local filesystem crosses
+#           its threshold, a thin pool is promised more space than it has, or a ZFS
+#           pool is unhealthy (degraded, faulted, or reporting read/write/checksum errors).
 #           The same alert is posted at most once per ALERT_COOLDOWN_HOURS, even if
 #           the condition clears and comes back in between.
 set -uo pipefail
@@ -80,12 +81,25 @@ check() {
   done < <(lvs --noheadings --units b --nosuffix --separator '|' \
     -o vg_name,lv_name,lv_size,data_percent,metadata_percent --select 'segtype=thin-pool')
 
+  # ZFS pools: health and fullness. ZFS slows down sharply past ~80% full. Datasets are
+  # left out of the filesystem check below, since their usage is the pool's.
+  local pool health cap
+  while IFS=$'\t' read -r pool health cap; do
+    [[ -n "$cap" ]] || continue
+    if [[ "$(zpool status -x "$pool" 2>&1)" != "pool '$pool' is healthy" ]]; then
+      alert "zpool-health-$pool" "ZFS pool \`$pool\` is $health or reporting errors. Run \`zpool status -v $pool\`."
+    fi
+    if ((${cap%\%} >= ZPOOL_WARN_PERCENT)); then
+      alert "zpool-capacity-$pool" "ZFS pool \`$pool\` is ${cap} full."
+    fi
+  done < <(command -v zpool >/dev/null && zpool list -H -o name,health,capacity 2>/dev/null)
+
   while read -r pcent target; do
     pcent="${pcent%\%}"
     if ((pcent >= FS_WARN_PERCENT)); then
       alert "fs-${target//\//_}" "filesystem \`$target\` is ${pcent}% full."
     fi
-  done < <(df -l -x tmpfs -x devtmpfs -x fuse -x squashfs -x overlay --output=pcent,target | tail -n +2)
+  done < <(df -l -x zfs -x tmpfs -x devtmpfs -x fuse -x squashfs -x overlay --output=pcent,target | tail -n +2)
 }
 
 case "${1:-}" in

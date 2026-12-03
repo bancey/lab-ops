@@ -1,0 +1,254 @@
+---
+# Serves wanda's media pool (the 4 x 8TB ZFS pool `wanda-data`, formerly inside the TrueNAS
+# VM) over NFS straight from the Proxmox host. See docs/wanda-storage.md.
+#
+# The k3s media PVs still point at 10.151.14.15:/mnt/wanda-data/media/..., TrueNAS's old
+# address and paths. So the host takes over that address and mounts the pool at the same
+# place, and nothing in Kubernetes has to change.
+#
+# This play never imports the pool. Importing it while the TrueNAS VM still has the disks
+# would corrupt it, so that is a one-off manual step (docs/wanda-storage.md). Until the pool
+# is imported, everything below the ARC cap is skipped. That also keeps the NFS address from
+# being claimed while TrueNAS still holds it.
+- name: Wanda media pool and NFS server
+  hosts: proxmox_wanda
+  become: true
+  gather_facts: false
+  vars:
+    wanda_media_pool: wanda-data
+    wanda_media_mountpoint: /mnt/wanda-data
+    # TrueNAS's old address. Held on a dummy interface (see the unit below), not vmbr0.
+    wanda_media_nfs_address: 10.151.14.15
+    wanda_media_nfs_uplink: vmbr0
+    # The k3s nodes. TrueNAS exported to everyone; nothing else mounts these shares.
+    wanda_media_nfs_clients: 10.151.15.0/24
+    # Each export squashes every client to the dataset's owner, as TrueNAS's mapall did
+    # (mediapub 3002, mediapri 3000). Fixed fsids keep NFS file handles stable across reboots.
+    wanda_media_exports:
+      - path: "{{ wanda_media_mountpoint }}/media/public"
+        uid: 3002
+        gid: 3002
+        fsid: 101
+      - path: "{{ wanda_media_mountpoint }}/media/private"
+        uid: 3000
+        gid: 3000
+        fsid: 102
+    # Linux's default is half the host's RAM, which would fight the VMs for memory.
+    wanda_zfs_arc_max_bytes: "{{ 8 * 1024 * 1024 * 1024 }}"
+  handlers:
+    - name: Update initramfs
+      ansible.builtin.command:
+        cmd: update-initramfs -u -k all
+      changed_when: true
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Restart NFS address
+      ansible.builtin.systemd:
+        name: wanda-nfs-address.service
+        state: restarted
+
+    - name: Re-export NFS shares
+      ansible.builtin.command:
+        cmd: exportfs -ra
+      changed_when: true
+  tasks:
+    - name: Cap the ZFS ARC at boot
+      ansible.builtin.copy:
+        dest: /etc/modprobe.d/zfs-arc.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible (ansible/wanda-storage.yaml)
+          options zfs zfs_arc_max={{ wanda_zfs_arc_max_bytes }}
+      notify: Update initramfs
+
+    - name: Read the current ARC cap
+      ansible.builtin.slurp:
+        src: /sys/module/zfs/parameters/zfs_arc_max
+      register: wanda_arc_max_now
+
+    - name: Cap the ZFS ARC now
+      ansible.builtin.shell:
+        cmd: echo {{ wanda_zfs_arc_max_bytes }} > /sys/module/zfs/parameters/zfs_arc_max
+      when: (wanda_arc_max_now.content | b64decode | trim) != (wanda_zfs_arc_max_bytes | string)
+      changed_when: true
+
+    - name: Check whether the media pool is imported
+      ansible.builtin.command:
+        cmd: zpool list -H -o name {{ wanda_media_pool }}
+      register: wanda_pool
+      changed_when: false
+      failed_when: false
+      # Read-only, and the rest of the play depends on it.
+      check_mode: false
+
+    - name: Skip the host until the pool is imported
+      when: wanda_pool.rc != 0
+      block:
+        - name: Say why the host is skipped
+          ansible.builtin.debug:
+            msg: >-
+              {{ wanda_media_pool }} isn't imported on {{ inventory_hostname }} (TrueNAS still has
+              it?), so the NFS server isn't set up. See docs/wanda-storage.md, phase 2.
+
+        - name: End play for this host
+          ansible.builtin.meta: end_host
+
+    # TrueNAS imports pools with altroot=/mnt, so the pool's own mountpoint is /wanda-data.
+    - name: Mount the pool where TrueNAS did
+      community.general.zfs:
+        name: "{{ wanda_media_pool }}"
+        state: present
+        extra_zfs_properties:
+          mountpoint: "{{ wanda_media_mountpoint }}"
+
+    - name: Mount every dataset
+      ansible.builtin.command:
+        cmd: zfs mount -a
+      changed_when: false
+      when: not ansible_check_mode
+
+    # Imported with the default cache file, the pool comes back at boot through
+    # zfs-import-cache. TrueNAS used its own cache file path.
+    - name: Read the pool's cache file
+      ansible.builtin.command:
+        cmd: zpool get -H -o value cachefile {{ wanda_media_pool }}
+      register: wanda_pool_cachefile
+      changed_when: false
+      check_mode: false
+
+    - name: Record the pool in the default cache file
+      ansible.builtin.command:
+        cmd: zpool set cachefile=/etc/zfs/zpool.cache {{ wanda_media_pool }}
+      when: wanda_pool_cachefile.stdout not in ['-', '/etc/zfs/zpool.cache']
+      changed_when: true
+
+    - name: Import and mount pools at boot
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+      loop:
+        - zfs-import-cache.service
+        - zfs-mount.service
+        - zfs-import.target
+        - zfs.target
+
+    # If a dataset failed to mount, its export path would be an empty directory on the root
+    # disk, and the apps would start filling that instead.
+    - name: Check each export is a mounted ZFS dataset
+      ansible.builtin.command:
+        cmd: findmnt -n -o FSTYPE --mountpoint {{ item.path }}
+      loop: "{{ wanda_media_exports }}"
+      loop_control:
+        label: "{{ item.path }}"
+      register: wanda_export_mounts
+      changed_when: false
+      failed_when: wanda_export_mounts.stdout != 'zfs'
+      check_mode: false
+
+    - name: Install NFS server and arping
+      ansible.builtin.apt:
+        name:
+          - nfs-kernel-server
+          - iputils-arping
+        state: present
+        update_cache: true
+        cache_valid_time: 86400
+
+    # The address lives on a dummy interface owned by this unit rather than in
+    # /etc/network/interfaces. ifupdown2 drops addresses it doesn't manage whenever the
+    # network config is applied from the Proxmox UI, and it leaves interfaces it doesn't know
+    # alone. Linux answers ARP for any local address, so vmbr0 still answers for it.
+    - name: Install NFS address unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/wanda-nfs-address.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible (ansible/wanda-storage.yaml)
+          [Unit]
+          Description=Hold the wanda media NFS address ({{ wanda_media_nfs_address }})
+          Wants=network-online.target
+          After=network-online.target
+          Before=nfs-server.service
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStart=/bin/sh -c 'ip link show nfs0 >/dev/null 2>&1 || ip link add nfs0 type dummy'
+          ExecStart=/sbin/ip address replace {{ wanda_media_nfs_address }}/32 dev nfs0
+          ExecStart=/sbin/ip link set nfs0 up
+          # Tell the gateway the address has moved here, so it doesn't wait out its ARP cache.
+          ExecStartPost=-/usr/bin/arping -q -c 3 -U -I {{ wanda_media_nfs_uplink }} -s {{ wanda_media_nfs_address }} {{ wanda_media_nfs_address }}
+          ExecStop=/sbin/ip link delete nfs0
+
+          [Install]
+          WantedBy=multi-user.target
+      notify:
+        - Reload systemd
+        - Restart NFS address
+
+    - name: Ensure NFS config directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /etc/systemd/system/nfs-server.service.d
+        - /etc/exports.d
+
+    # zfs-mount.service succeeds even if the pool failed to import at boot. Then the export
+    # paths would be plain directories on the root disk, and the apps would write media there,
+    # hidden later under the pool's mount. So refuse to start NFS unless each export is a
+    # mounted ZFS dataset (findmnt exits 1 when nothing matches). The apps then wait on their
+    # hard NFS mounts instead. Start nfs-server by hand once the pool is back.
+    - name: Start NFS only once the pool is mounted
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/nfs-server.service.d/zfs.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible (ansible/wanda-storage.yaml)
+          [Unit]
+          Requires=zfs-mount.service
+          After=zfs-mount.service
+
+          [Service]
+          {% for export in wanda_media_exports %}
+          ExecStartPre=/usr/bin/findmnt --mountpoint {{ export.path }} --types zfs
+          {% endfor %}
+      notify: Reload systemd
+
+    - name: Write NFS exports
+      ansible.builtin.copy:
+        dest: /etc/exports.d/wanda-media.exports
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # Managed by Ansible (ansible/wanda-storage.yaml)
+          {% for export in wanda_media_exports %}
+          {{ export.path }} {{ wanda_media_nfs_clients }}(rw,sync,no_subtree_check,all_squash,anonuid={{ export.uid }},anongid={{ export.gid }},fsid={{ export.fsid }})
+          {% endfor %}
+      notify: Re-export NFS shares
+
+    - name: Flush handlers so systemd sees new units
+      ansible.builtin.meta: flush_handlers
+
+    - name: Start NFS address and server
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop:
+        - wanda-nfs-address.service
+        - nfs-server.service
+      when: not ansible_check_mode
