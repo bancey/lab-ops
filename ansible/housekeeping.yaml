@@ -3,7 +3,8 @@
 # Proxmox hosts again (wanda's VMs once filled local-lvm and wouldn't start).
 #
 # Proxmox hosts: systemd timers that fstrim every guest daily, and hourly
-# check thin pools / local filesystems, posting to Discord over threshold.
+# check thin pools, ZFS pools and local filesystems, posting to Discord over
+# threshold or when a ZFS pool is unhealthy.
 # k3s VMs: start kubelet image garbage collection earlier and cap the journal,
 # so the guests themselves write (and then trim) less.
 - name: Proxmox storage housekeeping
@@ -13,6 +14,7 @@
   vars:
     pve_housekeeping_thinpool_warn_percent: 80
     pve_housekeeping_fs_warn_percent: 85
+    pve_housekeeping_zpool_warn_percent: 80
     pve_housekeeping_alert_cooldown_hours: 12
     pve_housekeeping_discord_webhook_url: "{{ lookup('ansible.builtin.file', 'Discord-Gatus-Webhook-URL') | trim }}"
     pve_housekeeping_timers:
@@ -56,6 +58,7 @@
           # Managed by Ansible (ansible/housekeeping.yaml)
           THINPOOL_WARN_PERCENT={{ pve_housekeeping_thinpool_warn_percent }}
           FS_WARN_PERCENT={{ pve_housekeeping_fs_warn_percent }}
+          ZPOOL_WARN_PERCENT={{ pve_housekeeping_zpool_warn_percent }}
           ALERT_COOLDOWN_HOURS={{ pve_housekeeping_alert_cooldown_hours }}
           DISCORD_WEBHOOK_URL={{ pve_housekeeping_discord_webhook_url | quote }}
       no_log: true

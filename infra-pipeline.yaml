@@ -240,7 +240,7 @@ parameters:
           - prod_entra
       - deployment: housekeeping_ansible
         environment: prod
-        playbook: housekeeping.yaml
+        playbook: housekeeping.yaml,wanda-storage.yaml
         secrets:
           - Discord-Gatus-Webhook-URL
         localEnvironments:
