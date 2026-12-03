@@ -1,0 +1,102 @@
+# App config on the UNAS (storage class unas-nfs-csi -> /var/nfs/shared/Wanda_K8S/<namespace>/<pvc>).
+# Media stays on wanda's own ZFS pool through the static *-pv.yaml / *-pvc.yaml files.
+# Sizes are nominal: the UNAS export has no per-folder quota.
+# Config is copied in from TrueNAS with scripts/migrate-wanda-config-to-unas.sh before the apps are
+# switched to these claims (docs/wanda-storage.md).
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sonarr-config
+  namespace: acquisition
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: unas-nfs-csi
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: radarr-config
+  namespace: acquisition
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: unas-nfs-csi
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: prowlarr-config
+  namespace: acquisition
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: unas-nfs-csi
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sabnzbd-config
+  namespace: acquisition
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: unas-nfs-csi
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: plex-config
+  namespace: plex
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: unas-nfs-csi
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jellyfin-config
+  namespace: jellyfin
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: unas-nfs-csi
+  resources:
+    requests:
+      storage: 10Gi
+---
+# Regenerable (thumbnails, transcode segments), so it's not migrated: it starts empty.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: jellyfin-cache
+  namespace: jellyfin
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: unas-nfs-csi
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: seerr-config
+  namespace: seerr
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: unas-nfs-csi
+  resources:
+    requests:
+      storage: 5Gi

@@ -93,12 +93,32 @@ spec:
       target:
         kind: Certificate
         name: traefik-dashboard-(staging-)?tls
+    # App config lives on the UNAS like tiny's, but in wanda's own share so the two clusters'
+    # <namespace>/<pvc> folders can't collide. Media stays on wanda's ZFS pool (static PVs).
+    - patch: |
+        - op: replace
+          path: /parameters/share
+          value: /var/nfs/shared/Wanda_K8S
+      target:
+        kind: StorageClass
+        name: unas-nfs-csi
+    # TrueNAS's old dynamic config storage classes. Nothing on wanda uses them any more, and
+    # the media pool on the host only exports the media datasets.
     - patch: |
         $patch: delete
         apiVersion: storage.k8s.io/v1
         kind: StorageClass
         metadata:
-          name: unas-nfs-csi
+          name: config-nfs-csi
       target:
         kind: StorageClass
-        name: unas-nfs-csi
+        name: config-nfs-csi
+    - patch: |
+        $patch: delete
+        apiVersion: storage.k8s.io/v1
+        kind: StorageClass
+        metadata:
+          name: nobody-nfs-csi
+      target:
+        kind: StorageClass
+        name: nobody-nfs-csi

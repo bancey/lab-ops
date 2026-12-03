@@ -90,8 +90,11 @@ applications:
     redirect_uris:
       - https://headlamp.tiny.heimelska.co.uk/oidc-callback
       - https://headlamp.wanda.heimelska.co.uk/oidc-callback
-      - http://localhost:8000/
-      - http://localhost:18000/
+    # kubectl via kubelogin (kubernetes/kubeconfig.yaml): a public client doing auth code + PKCE,
+    # so no client secret on anyone's device. kubelogin listens on 8000, then 18000 if it's busy.
+    public_client_redirect_uris:
+      - http://localhost:8000
+      - http://localhost:18000
     graph_scopes:
       - openid
       - profile

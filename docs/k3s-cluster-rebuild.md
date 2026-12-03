@@ -21,6 +21,8 @@ Merging that to `main` runs the `<cluster>_virtual_machines` pipeline stage, whi
    whenever the VMs are: OS prep, k3s install, Cilium, then Flux bootstrap (`gotk-components`,
    SOPS Age key, deploy key, `flux-cluster.yaml`).
 3. Flux then reconciles everything under `kubernetes/flux/clusters/<cluster>`.
+4. Afterwards, run `./scripts/update-kubeconfig.sh` and commit the result. The rebuild created a new
+   cluster CA, and the shared kubeconfig needs it (see `docs/kubectl-access.md`).
 
 The PR run shows the plan, so check it lists only the intended cluster's VMs as replaced.
 
@@ -36,7 +38,7 @@ Rules:
   so once it's set, leave it until you want the next rebuild.
 - Rebuilding is destructive for anything stored on the VM disks. Before using it, check the
   cluster keeps no state locally (all PVs on NFS, databases on the Ansible-managed clusters).
-  Wanda qualifies: its PVs are static NFS volumes on `10.151.14.15`, and it has no local storage class.
+  Wanda qualifies: app config is on the UNAS and media on its ZFS pool, both over NFS (`docs/wanda-storage.md`), and it has no local storage class.
 - The trigger lives in the `proxmox-vm` module (`terraform_data.rebuild` + `replace_triggered_by`),
   so non-k8s VMs can use it too by passing `rebuild_trigger`.
 - If a VM is hung (e.g. paused on an I/O error because storage filled), stop it on the Proxmox host
