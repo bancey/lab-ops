@@ -56,8 +56,10 @@ Set `cloud_init_network_config = true` on the cluster in `kubernetes_virtual_mac
 driver and never renamed. It applies on the first boot whatever the NIC is called. DNS servers and search domains
 come from the module's `dns_servers` / `dns_search_domains` defaults.
 
-Turning it on for an existing VM changes its cloud-init drive. On the VM's next boot, cloud-init treats it as a
-new instance and re-runs first-boot setup (network, users, `runcmd`, new SSH host keys).
+It only takes effect when a VM is created. The provider would replace the whole VM to change its network config,
+so the module ignores later changes to it. Turning it on or off leaves existing VMs as they are until they're
+rebuilt (`rebuild_trigger`). The module writes every VM's network snippet whether or not it's used, because
+Proxmox needs a referenced snippet each time the VM starts: deleting it would leave the VM unable to boot.
 
 ## Storage housekeeping (`ansible/housekeeping.yaml`)
 

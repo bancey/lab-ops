@@ -105,8 +105,9 @@ variable "cloud_init_network_config" {
   description = <<-EOT
     Supply our own cloud-init network config (static IP on the virtio NIC, matched by driver, no rename)
     instead of the one Proxmox generates from ip_config. Needed for images whose initramfs
-    brings the NIC up before cloud-init can rename it (Ubuntu 26.04+). Changing this on an
-    existing VM makes cloud-init treat it as a new instance on its next boot.
+    brings the NIC up before cloud-init can rename it (Ubuntu 26.04+). Only takes effect when a
+    VM is created: existing VMs keep the config they were created with until they're rebuilt
+    (rebuild_trigger).
   EOT
   default     = false
 }

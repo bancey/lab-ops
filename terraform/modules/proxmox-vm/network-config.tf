@@ -1,6 +1,8 @@
+# Created for every VM, whether or not it uses it. Proxmox rebuilds the cloud-init drive from the
+# snippets a VM references on every start, so a VM still pointing at this file can't start once
+# it's gone. vm.tf ignores later changes to that reference, so turning cloud_init_network_config
+# off again would otherwise delete the file under a VM that still uses it.
 resource "proxmox_virtual_environment_file" "network_config" {
-  count = var.cloud_init_network_config ? 1 : 0
-
   content_type = "snippets"
   datastore_id = "local"
   node_name    = var.target_node
