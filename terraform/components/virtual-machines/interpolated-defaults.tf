@@ -19,6 +19,7 @@ locals {
         tags                = ["k8s", "k8s-control-plane"]
         image               = "local:iso/${cluster.image}"
         rebuild_trigger     = cluster.rebuild_trigger
+        cloud_init_network  = cluster.cloud_init_network_config
       }
     ]
   ])
@@ -41,6 +42,7 @@ locals {
         tags                = ["k8s", "k8s-worker"]
         image               = "local:iso/${cluster.image}"
         rebuild_trigger     = cluster.rebuild_trigger
+        cloud_init_network  = cluster.cloud_init_network_config
       }
     ]
   ])

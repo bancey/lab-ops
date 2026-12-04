@@ -25,6 +25,8 @@ module "wanda_k8s_virtual_machines" {
   disk_size           = each.value.disk_size
   tags                = each.value.tags
   rebuild_trigger     = each.value.rebuild_trigger
+
+  cloud_init_network_config = each.value.cloud_init_network
 }
 
 module "tiny_k8s_virtual_machines" {
@@ -54,4 +56,6 @@ module "tiny_k8s_virtual_machines" {
   disk_size           = each.value.disk_size
   tags                = each.value.tags
   rebuild_trigger     = each.value.rebuild_trigger
+
+  cloud_init_network_config = each.value.cloud_init_network
 }

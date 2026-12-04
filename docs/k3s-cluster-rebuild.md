@@ -44,6 +44,23 @@ Rules:
 - If a VM is hung (e.g. paused on an I/O error because storage filled), stop it on the Proxmox host
   first (`qm stop <vmid> --skiplock`) so Terraform's destroy doesn't wait on a graceful shutdown.
 
+### Static IPs on Ubuntu 26.04+ images (`cloud_init_network_config`)
+
+On a first boot from Ubuntu 26.04 cloud images, the VM can come up on a DHCP address instead of its static IP.
+The image's initramfs (dracut) brings the NIC up with DHCP as `ens18`. The network config Proxmox generates from
+`ip_config` names the NIC `eth0`, and cloud-init's rename then fails (`[busy] Error renaming … from ens18 to eth0`).
+The static config only matches `eth0`, so it never applies until a reboot, and Ansible can't reach the VM.
+
+Set `cloud_init_network_config = true` on the cluster in `kubernetes_virtual_machines` (wanda has it). The
+`proxmox-vm` module then supplies its own cloud-init network config: a static IP on the virtio NIC, matched by
+driver and never renamed. It applies on the first boot whatever the NIC is called. DNS servers and search domains
+come from the module's `dns_servers` / `dns_search_domains` defaults.
+
+It only takes effect when a VM is created. The provider would replace the whole VM to change its network config,
+so the module ignores later changes to it. Turning it on or off leaves existing VMs as they are until they're
+rebuilt (`rebuild_trigger`). The module writes every VM's network snippet whether or not it's used, because
+Proxmox needs a referenced snippet each time the VM starts: deleting it would leave the VM unable to boot.
+
 ## Storage housekeeping (`ansible/housekeeping.yaml`)
 
 Runs on every pipeline run as the `housekeeping_ansible` stage.

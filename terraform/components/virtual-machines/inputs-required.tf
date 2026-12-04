@@ -21,14 +21,16 @@ variable "virtual_machines" {
 
 variable "kubernetes_virtual_machines" {
   type = map(object({
-    target_nodes          = list(string)
-    ansible_trigger       = optional(string)
-    rebuild_trigger       = optional(string)
-    ansible_reboot_hosts  = optional(bool, false)
-    disk_size             = optional(number)
-    k3s_etcd_datastore    = optional(bool, false)
-    load_balancer_address = optional(string, null)
-    image                 = string
+    target_nodes    = list(string)
+    ansible_trigger = optional(string)
+    rebuild_trigger = optional(string)
+    # Our own cloud-init network config instead of Proxmox's; needed for Ubuntu 26.04+ images.
+    cloud_init_network_config = optional(bool, false)
+    ansible_reboot_hosts      = optional(bool, false)
+    disk_size                 = optional(number)
+    k3s_etcd_datastore        = optional(bool, false)
+    load_balancer_address     = optional(string, null)
+    image                     = string
     master = object({
       count               = optional(number, 1)
       vm_id_start         = optional(number, 200)

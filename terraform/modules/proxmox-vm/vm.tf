@@ -14,7 +14,8 @@ resource "proxmox_virtual_environment_vm" "vm" {
   tags        = concat(["terraform"], var.tags)
 
   initialization {
-    user_data_file_id = proxmox_virtual_environment_file.cloud_config.id
+    user_data_file_id    = proxmox_virtual_environment_file.cloud_config.id
+    network_data_file_id = var.cloud_init_network_config ? proxmox_virtual_environment_file.network_config.id : null
     ip_config {
       ipv4 {
         address = var.ip_address
@@ -63,5 +64,11 @@ resource "proxmox_virtual_environment_vm" "vm" {
 
   lifecycle {
     replace_triggered_by = [terraform_data.rebuild]
+    # The provider replaces the whole VM when network_data_file_id changes, including going
+    # from unset to set. cloud-init only reads the network config on a VM's first boot, so a
+    # change only matters for new VMs, and they get it when they're created. Ignoring it means
+    # turning on cloud_init_network_config leaves VMs that already exist alone. To apply a new
+    # network config to an existing VM, rebuild it with rebuild_trigger.
+    ignore_changes = [initialization[0].network_data_file_id]
   }
 }
