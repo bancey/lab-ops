@@ -68,3 +68,19 @@ spec:
           namespace: traefik
         - name: chain-admins
           namespace: traefik
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: ha-mcp
+  namespace: home-assistant
+spec:
+  routes:
+    - match: Host(`ha-mcp.tiny.heimelska.co.uk`)
+      kind: Rule
+      services:
+        - name: ha-mcp
+          port: 8086
+      middlewares:
+        - name: default-headers
+          namespace: traefik

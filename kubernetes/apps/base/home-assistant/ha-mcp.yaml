@@ -1,0 +1,121 @@
+---
+# ha-mcp standalone MCP server (https://github.com/homeassistant-ai/ha-mcp).
+# Serves Streamable HTTP via `ha-mcp-web` and calls Home Assistant outbound
+# with a long-lived access token. The `ha_mcp_tools` custom integration
+# installed in Home Assistant supplies the file/YAML tools this server uses.
+# Auth is the high-entropy MCP_SECRET_PATH (from ha-mcp-secret), so the
+# endpoint is https://<host><MCP_SECRET_PATH>.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: ha-mcp
+  namespace: home-assistant
+spec:
+  interval: 30m
+  chart:
+    spec:
+      chart: app-template
+      version: 5.3.0
+      sourceRef:
+        kind: HelmRepository
+        name: bjw-s
+        namespace: flux-system
+  install:
+    timeout: 10m
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      strategy: rollback
+      retries: 3
+  values:
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        fsGroupChangePolicy: "OnRootMismatch"
+
+    controllers:
+      main:
+        type: statefulset
+        annotations:
+          secret.reloader.stakater.com/reload: ha-mcp-secret
+        containers:
+          main:
+            image:
+              repository: ghcr.io/homeassistant-ai/ha-mcp
+              tag: 9.4.0
+            command:
+              - ha-mcp-web
+            env:
+              TZ: Europe/London
+              HOMEASSISTANT_URL: http://home-assistant-main.home-assistant.svc.cluster.local:8123
+              MCP_HOST: 0.0.0.0
+              MCP_PORT: "8086"
+              # Opt-in unauthenticated /healthz route, used by the probes below
+              MCP_HEALTHZ: "true"
+              HA_MCP_CONFIG_DIR: /home/mcpuser/.ha-mcp
+            envFrom:
+              # HOMEASSISTANT_TOKEN, MCP_SECRET_PATH
+              - secretRef:
+                  name: ha-mcp-secret
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                  - ALL
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: 8086
+                  initialDelaySeconds: 15
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /healthz
+                    port: 8086
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+            resources:
+              requests:
+                cpu: 20m
+                memory: 128M
+              limits:
+                memory: 512Mi
+
+    service:
+      main:
+        controller: main
+        type: ClusterIP
+        ports:
+          http:
+            port: 8086
+
+    persistence:
+      # Tool config, feature flags, backup settings and OAuth client registrations
+      data:
+        type: persistentVolumeClaim
+        accessMode: ReadWriteOnce
+        size: 1Gi
+        storageClass: unas-nfs-csi
+        globalMounts:
+          - path: /home/mcpuser/.ha-mcp
+      tmp:
+        type: emptyDir
+        globalMounts:
+          - path: /tmp

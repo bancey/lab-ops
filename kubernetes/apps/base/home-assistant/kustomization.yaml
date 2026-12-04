@@ -17,3 +17,4 @@ resources:
   - ipmitool-api.yaml
   - ipmitool-api-config-secret.sops.yaml
   - elegoo-lb.yaml
+  - ha-mcp.yaml
