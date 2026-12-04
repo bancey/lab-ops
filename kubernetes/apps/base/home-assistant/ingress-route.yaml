@@ -86,3 +86,26 @@ spec:
           namespace: traefik
   tls:
     secretName: node-red-tls
+---
+# No forwardAuth: MCP clients are non-browser. Auth is ha-mcp's secret path.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: ha-mcp
+  namespace: home-assistant
+  annotations:
+    kubernetes.io/ingress.class: traefik-external
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`ha-mcp.local`)
+      kind: Rule
+      services:
+        - name: ha-mcp
+          port: 8086
+      middlewares:
+        - name: default-headers
+          namespace: traefik
+  tls:
+    secretName: ha-mcp-tls

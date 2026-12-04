@@ -110,3 +110,31 @@ spec:
   commonName: "node-red-fqdn"
   dnsNames:
     - "node-red-fqdn"
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: ha-mcp-staging-tls
+  namespace: default
+spec:
+  secretName: ha-mcp-staging-tls
+  issuerRef:
+    name: letsencrypt-staging
+    kind: ClusterIssuer
+  commonName: "ha-mcp-fqdn"
+  dnsNames:
+    - "ha-mcp-fqdn"
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: ha-mcp-tls
+  namespace: default
+spec:
+  secretName: ha-mcp-tls
+  issuerRef:
+    name: letsencrypt-production
+    kind: ClusterIssuer
+  commonName: "ha-mcp-fqdn"
+  dnsNames:
+    - "ha-mcp-fqdn"
