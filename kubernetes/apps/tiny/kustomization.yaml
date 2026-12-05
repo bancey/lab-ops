@@ -27,6 +27,7 @@ resources:
   - ./node-red-secret.sops.yaml
   - ./ha-mcp-secret.sops.yaml
   - ../base/home-assistant
+  - ./zigbee2mqtt-gatus-probe-middleware.yaml
   #- ./open-webui-db-secret.sops.yaml
   #- ../base/ollama
   - ./paperless-ngx-secret.sops.yaml

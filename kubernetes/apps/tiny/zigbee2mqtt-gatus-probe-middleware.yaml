@@ -1,0 +1,15 @@
+---
+# Rewrites the SSO-free /gatus-probe route (home-assistant-ingress-route-patch.yaml) to the
+# zigbee2mqtt frontend's index page. Gatus on the Pis cannot pass the Entra forwardAuth, and
+# Kubernetes' own check is only a TCP connect to :8080 (the app-template default probe), so this
+# is the narrowest HTTP equivalent: a 200 means the zigbee2mqtt web server answered, while a
+# down pod gives Traefik's 502/503. Only the static page shell is exposed; the /api websocket
+# that controls devices stays behind chain-admins.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: zigbee2mqtt-gatus-probe
+  namespace: home-assistant
+spec:
+  replacePath:
+    path: /
