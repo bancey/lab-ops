@@ -116,6 +116,10 @@ http {
       proxy_ssl_server_name on;
       proxy_ssl_name {{ gatus_sso_auth_host }};
       proxy_ssl_verify on;
+      # nginx defaults to a depth of 1, which rejects Let's Encrypt's current chain
+      # (leaf -> YR2 -> Root YR -> ISRG Root X1). Every subrequest then failed as a 500 and all
+      # browsers fell through to the Basic challenge instead of the SSO redirect.
+      proxy_ssl_verify_depth 4;
       proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
     }
 
