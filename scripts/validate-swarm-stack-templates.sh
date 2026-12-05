@@ -11,6 +11,8 @@ import yaml
 from jinja2 import Environment, FileSystemLoader
 
 env = Environment(loader=FileSystemLoader("stacks"))
+# Ansible's bool filter, which the templates use and plain Jinja lacks.
+env.filters["bool"] = lambda value: str(value).strip().lower() in ("1", "true", "yes", "on")
 
 render_plan = [
 	(
@@ -34,13 +36,38 @@ render_plan = [
 			"adguard_password": "mock-password",
 			"rpi_monitoring_adguard_exporter_replicas": 1,
 			"rpi_monitoring_gatus_replicas": 1,
+			"rpi_monitoring_gatus_hosts": ["thanos", "gamora"],
+		},
+	),
+	(
+		# Basic auth on: Gatus loses its published port to the gatus_proxy_<host> nginx.
+		"monitoring.stack.yml.j2",
+		{
+			"adguard_username": "mock-user",
+			"adguard_password": "mock-password",
+			"rpi_monitoring_adguard_exporter_replicas": 1,
+			"rpi_monitoring_gatus_hosts": ["thanos", "gamora"],
+			"gatus_basic_enabled": True,
 		},
 	),
 ]
 
 for template_name, context in render_plan:
 	rendered = env.get_template(template_name).render(**context)
-	yaml.safe_load(rendered)
+	parsed = yaml.safe_load(rendered)
+	published = [
+		(name, port["published"])
+		for name, service in parsed["services"].items()
+		for port in service.get("ports", [])
+		if port.get("mode") == "host"
+	]
+	if context.get("rpi_monitoring_gatus_hosts"):
+		gatus_8080 = sorted(name for name, port in published if port == 8080)
+		expected = sorted(
+			("gatus_proxy_" if context.get("gatus_basic_enabled") else "gatus_") + host
+			for host in context["rpi_monitoring_gatus_hosts"]
+		)
+		assert gatus_8080 == expected, f"8080 published by {gatus_8080}, expected {expected}"
 	Path("/tmp").joinpath(template_name.replace(".j2", "")).write_text(rendered)
 	print(f"Rendered and parsed {template_name}")
 PY

@@ -17,7 +17,17 @@ ui:
 
 {% set oidc_client_id = gatus_oidc_client_id | default('') | trim %}
 {% set oidc_client_secret = gatus_oidc_client_secret | default('') | trim %}
-{% if oidc_client_id | length > 0 and oidc_client_secret | length > 0 %}
+{% if gatus_basic_enabled | default(false) | bool %}
+# Basic, not OIDC: with OIDC configured Gatus accepts only its own session cookie on the
+# protected API (no Basic, no token), which locks out Home Assistant and Glance. Browsers get SSO
+# from the gatus_proxy_<host> nginx in front of this instance instead, which checks the shared
+# oauth2-proxy session and then injects these same credentials. See docs/sso-operations.md.
+security:
+  basic:
+    username: "{{ gatus_basic_username }}"
+    # Gatus decodes this with base64.URLEncoding, so '+' and '/' must become '-' and '_'.
+    password-bcrypt-base64: "{{ gatus_basic_password_bcrypt | trim | b64encode | replace('+', '-') | replace('/', '_') }}"
+{% elif oidc_client_id | length > 0 and oidc_client_secret | length > 0 %}
 # Gatus has no group-based authorization, so allowed-subjects is the only gate beyond "is in the
 # tenant" - set gatus_oidc_allowed_subjects to narrow it to specific accounts.
 security:

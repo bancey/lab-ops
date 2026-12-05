@@ -33,6 +33,35 @@ services:
     volumes:
       - /opt/gatus/config:/config
       - /opt/gatus/data:/data
+{% if not (gatus_basic_enabled | default(false) | bool) %}
+    ports:
+      - target: 8080
+        published: 8080
+        protocol: tcp
+        mode: host
+{% endif %}
+    deploy:
+      replicas: 1
+      update_config:
+        order: stop-first
+        failure_action: rollback
+      rollback_config:
+        order: stop-first
+      restart_policy:
+        condition: any
+        delay: 5s
+        max_attempts: 5
+      placement:
+        constraints:
+          - node.hostname == {{ gatus_host }}
+
+{% if gatus_basic_enabled | default(false) | bool %}
+  # Owns :8080 in place of Gatus: passes machine Basic auth through, gives browsers SSO.
+  # Config rendered per host by the rpi-monitoring role (templates/gatus-proxy-nginx.conf.j2).
+  gatus_proxy_{{ gatus_host }}:
+    image: nginx:1.31.10-alpine
+    volumes:
+      - /opt/gatus/proxy/nginx.conf:/etc/nginx/nginx.conf:ro
     ports:
       - target: 8080
         published: 8080
@@ -53,6 +82,7 @@ services:
         constraints:
           - node.hostname == {{ gatus_host }}
 
+{% endif %}
 {% endfor %}
 
   alloy:

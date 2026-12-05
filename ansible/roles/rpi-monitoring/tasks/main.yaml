@@ -10,6 +10,7 @@
     - /opt/stacks
     - /opt/gatus/config
     - /opt/gatus/data
+    - /opt/gatus/proxy
     - /opt/alloy
     - /opt/alloy/config
 
@@ -19,9 +20,20 @@
     dest: /opt/gatus/config/config.yaml
     owner: root
     group: root
-    # Holds the Discord webhook, OIDC client secret and external-endpoint token. The Gatus image
+    # Holds the Discord webhook, auth secrets and external-endpoint token. The Gatus image
     # is FROM scratch with no USER, so it runs as root and still reads a root-only file.
     mode: '0600'
+
+- name: Copy Gatus auth proxy configuration
+  template:
+    src: gatus-proxy-nginx.conf.j2
+    dest: /opt/gatus/proxy/nginx.conf
+    owner: root
+    group: root
+    # Holds the Basic credentials it injects for SSO'd browsers; the nginx master runs as root.
+    mode: '0600'
+  register: gatus_proxy_config
+  when: gatus_basic_enabled | bool
 
 - name: Copy Alloy configuration template
   template:
@@ -53,3 +65,16 @@
   run_once: true
   delegate_to: "{{ rpi_swarm_primary_manager_resolved }}"
   when: not ansible_check_mode
+
+# nginx does not watch its config and swarm does not restart a service when only a bind-mounted
+# file changes, so roll the proxy explicitly. (Gatus reloads its own config file by itself.)
+- name: Restart Gatus auth proxy after a config change
+  command: >-
+    docker service update --force --quiet
+    {{ rpi_monitoring_stack_name | default('rpi_monitoring') }}_gatus_proxy_{{ inventory_hostname }}
+  delegate_to: "{{ rpi_swarm_primary_manager_resolved }}"
+  when:
+    - gatus_basic_enabled | bool
+    - gatus_proxy_config is changed
+    - inventory_hostname in rpi_monitoring_gatus_hosts
+    - not ansible_check_mode

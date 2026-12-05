@@ -144,6 +144,11 @@
     gatus_oidc_client_id: "{{ lookup('ansible.builtin.file', 'Entra-Gatus-Client-ID', errors='ignore') | default('', true) | trim }}"
     gatus_oidc_client_secret: "{{ lookup('ansible.builtin.file', 'Entra-Gatus-Client-Secret', errors='ignore') | default('', true) | trim }}"
     gatus_oidc_allowed_subjects: []
+    # Basic auth for machine clients (Home Assistant, Glance). When both are present it replaces
+    # the OIDC block above and an nginx in front gives browsers SSO instead - see
+    # docs/sso-operations.md. Absent, the OIDC/no-auth fallback above applies unchanged.
+    gatus_basic_password: "{{ lookup('ansible.builtin.file', 'Gatus-Basic-Auth-Password', errors='ignore') | default('', true) | trim }}"
+    gatus_basic_password_bcrypt: "{{ lookup('ansible.builtin.file', 'Gatus-Basic-Auth-Password-Bcrypt', errors='ignore') | default('', true) | trim }}"
     # Shared with the jobs that push results to Gatus external endpoints (e.g. mariadb.yaml backups).
     gatus_external_endpoint_token: "{{ lookup('ansible.builtin.file', 'Gatus-External-Endpoint-Token', errors='ignore') | default('', true) | trim }}"
   roles:
