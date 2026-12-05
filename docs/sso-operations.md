@@ -8,11 +8,14 @@ Single sign-on for the lab, federated directly to the Entra ID tenant
 Two mechanisms, chosen per application:
 
 - **Native OIDC** where the app speaks it, so the app itself can map Entra groups onto its own
-  roles. Grafana, Vikunja, Paperless-ngx, Proxmox, Gatus, Headlamp.
+  roles. Grafana, Vikunja, Paperless-ngx, Proxmox, Headlamp.
 - **Traefik forwardAuth via oauth2-proxy** (`provider: entra-id`) for everything else. One
   oauth2-proxy Deployment per cluster; per-application authorization is expressed by passing
   `?allowed_groups=<object-id>` on the `/oauth2/auth` URL, so an access tier costs a Middleware
   rather than another Deployment.
+
+Gatus, on the Pi swarm rather than in a cluster, is a variant of the second: an nginx in front
+of it makes the same `/oauth2/auth` check against `auth.tiny`. See "Gatus" below.
 
 Everything Entra-side is managed as code by `terraform/components/entra`, driven by
 `terraform/environments/prod/entra.yaml`.
@@ -63,6 +66,62 @@ Both clusters' oauth2-proxy instances share the same `cookie-secret` and the coo
 `tiny` and `wanda`. If the cookie secrets ever diverge, users get a second (silent) Entra round
 trip when crossing clusters.
 
+### Gatus
+
+Gatus used native OIDC until Home Assistant's Gatus integration (and Glance's "Lab status"
+widget) broke on it: with `security.oidc` set, Gatus v5.38 accepts only its own `gatus_session`
+cookie on `/api/v1/endpoints/statuses`. It ignores Basic auth, has no read token (upstream PR
+TwiN/gatus#1350 is still open), and only an interactive Entra login can create that cookie.
+
+So Gatus now runs with `security.basic`, and `gatus_proxy_<host>` (nginx, in the
+`rpi_monitoring` stack, config in `ansible/roles/rpi-monitoring/templates/gatus-proxy-nginx.conf.j2`)
+owns `:8080` on each Pi:
+
+- **Request with `Authorization: Basic`** (machine clients): passed straight through, and Gatus
+  checks the credentials.
+- **`/health` and `/api/v1/endpoints/<key>/external`**: passed straight through. The second is how
+  the MariaDB backup job pushes results, using its own bearer token.
+- **Anything else** (browsers): `auth_request` to
+  `https://auth.tiny.heimelska.co.uk/oauth2/auth?allowed_groups=<lab-infra>`. A 401 redirects to
+  `auth.tiny/oauth2/start`. On 202 nginx adds the Basic header itself and drops the SSO cookie.
+
+Credentials come from two Key Vault secrets: `Gatus-Basic-Auth-Password` (plaintext, for
+nginx and the clients) and `Gatus-Basic-Auth-Password-Bcrypt` (its bcrypt hash; the template
+does the URL-safe base64 Gatus wants). The username is `gatus`. If either secret is missing, the
+template falls back to the old native-OIDC block, so Gatus never ends up open just because a
+secret has not been created yet. To create or rotate them:
+
+```bash
+PW=$(openssl rand -base64 24 | tr -d '/+=')
+HASH=$(htpasswd -nbBC 10 '' "$PW" | cut -d: -f2)   # or: python3 -c 'import bcrypt,sys;print(bcrypt.hashpw(sys.argv[1].encode(),bcrypt.gensalt(10)).decode())' "$PW"
+az keyvault secret set --vault-name bancey-vault -n Gatus-Basic-Auth-Password --value "$PW"
+az keyvault secret set --vault-name bancey-vault -n Gatus-Basic-Auth-Password-Bcrypt --value "$HASH"
+```
+
+**Create both secrets before the first deployment that carries this change.** The pipeline
+downloads every listed secret, and that download step lives in the external `azuredevops-lib`
+template, so it isn't known to tolerate a missing one. Ansible's `errors='ignore'` fallback only
+helps once the playbook is running.
+
+Then run the `rpi-ha.yaml` deployment and update the password in Home Assistant (each Gatus
+entry → Reconfigure) and anywhere else that sends it.
+
+Home Assistant must use the **core** `gatus` integration (2026.8+); the old HACS
+`ullbergm/homeassistant-gatus` one only works against an unauthenticated Gatus. To switch:
+
+1. Delete the custom integration's Gatus entries, uninstall it from the Marketplace and restart.
+2. Add core Gatus once per instance: URL `http://<thanos|gamora>.heimelska.co.uk:8080`, username
+   `gatus`, the password above, and the API key left empty.
+3. Fix anything that read the old entities. The core binary sensors are
+   connectivity sensors, **on when the endpoint is up** (the custom ones were problem sensors,
+   on when down). Each is named `<group> <name>`, the same name on both instances, instead of
+   `Gatus (<host>) …`.
+
+Browser access now needs `lab-infra`. Previously it was anyone in the tenant, because Gatus can't
+authorize on groups. Browser SSO also now depends on tiny's oauth2-proxy. That's acceptable for a
+monitor, because Discord alerting doesn't depend on it and the proxy falls back to a Basic prompt if
+tiny is down (see Break glass).
+
 ## Entra free tier
 
 Microsoft 365 Business Basic includes Entra ID Free. The constraints that shape this design:
@@ -102,7 +161,7 @@ by the next apply.
 | Vikunja, Paperless-ngx | native OIDC |
 | Headlamp, kubectl | native OIDC (pre-existing); kubectl via kubelogin and the shared `kubernetes/kubeconfig.yaml`, see `docs/kubectl-access.md` |
 | Proxmox | native OIDC realm |
-| Gatus | native OIDC |
+| Gatus | `auth_request` to oauth2-proxy (`lab-infra`) from an nginx on each Pi; machine clients use Basic auth (see "Gatus") |
 | Ziti Admin Console | native OIDC (`entra` ext-jwt-signer, `lab-openziti`); reachable over OpenZiti only, admin rights from `openziti_admins`, see `docs/openziti.md` |
 
 **Gated, not SSO'd — the app keeps its own login behind the Entra one, so users sign in twice.**
@@ -232,7 +291,7 @@ To force a rotation now:
 terraform -chdir=terraform/components/entra taint 'azuread_application_password.this["lab-grafana"]'
 ```
 
-Ansible consumers (Proxmox, Gatus) need nothing extra — the pipeline downloads their secrets from
+Ansible consumers (Proxmox, and Gatus while it still has the OIDC fallback) need nothing extra — the pipeline downloads their secrets from
 Key Vault fresh on every run.
 
 ### The oauth2-proxy cookie secret
@@ -275,6 +334,8 @@ Then re-run the playbook. Every other property the playbook sets (`issuer-url`, 
 | Need Kubernetes | The k3s `admin` kubeconfig on any control-plane node bypasses OIDC entirely |
 | Locked out of everything web | Twingate + `kubectl` remain independent of Entra. `kubectl -n oauth2-proxy scale deploy/oauth2-proxy --replicas=0` does **not** restore access — it makes the middleware fail. Revert the chain on the affected IngressRoute instead. |
 | Vikunja / Paperless | Local login is deliberately left enabled on both |
+| Need Gatus, `auth.tiny` down | Browse as usual. When nginx can't reach `auth.tiny` it answers with a Basic challenge instead. Sign in as user `gatus` with `Gatus-Basic-Auth-Password` from Key Vault |
+| Need Gatus, Entra down but `auth.tiny` up | The normal path still redirects to an Entra sign-in that fails. Open `https://gatus.<thanos\|gamora>.heimelska.co.uk/basic-auth` instead. It asks for the same Basic credentials and then sends you to `/`. Scripts: `curl -u gatus:… …/api/v1/endpoints/statuses` |
 
 Check the auth layer first when several services fail at once:
 

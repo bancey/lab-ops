@@ -14,6 +14,12 @@ This stack includes the following services:
   - Port: 8080
   - Volumes: `/opt/gatus/config`, `/opt/gatus/data`
   - Pinned per-host (`node.hostname` constraint), not floating — local sqlite history in `/opt/gatus/data` isn't replicated between nodes
+  - With Basic auth enabled (both `Gatus-Basic-Auth-Password*` secrets present) Gatus no longer publishes 8080; `gatus_proxy_<host>` does
+
+- **Gatus auth proxy** (`gatus_proxy_<host>`, only when Basic auth is enabled): nginx in front of each Gatus
+  - Port: 8080
+  - Config: `/opt/gatus/proxy/nginx.conf` (from `templates/gatus-proxy-nginx.conf.j2`, mode 0600)
+  - Passes requests carrying `Authorization: Basic` (Home Assistant, Glance) straight to Gatus; sends browsers through oauth2-proxy SSO and injects the Basic header for them. See `docs/sso-operations.md` → "Gatus"
 
 - **Grafana Alloy** (`alloy`): Observability data collector
   - Port: 12345
@@ -38,9 +44,11 @@ Required variables (passed from playbook):
 - `adguard_username`: Username for AdGuard Home API access
 - `adguard_password`: Password for AdGuard Home API access
 - `gatus_discord_webhook_url`: Discord webhook URL for Gatus alerts
+- `gatus_basic_password` / `gatus_basic_password_bcrypt`: Gatus Basic auth password and its bcrypt hash (empty = fall back to native OIDC)
 
 Optional variables (with defaults):
 - `gatus_config_template`: Gatus config template name (default: `gatus-config.yaml.j2` - uses template from role's `templates/` directory)
+- `gatus_basic_username` (default `gatus`), `gatus_sso_auth_host` (default `auth.tiny.heimelska.co.uk`), `gatus_sso_allowed_group_id` (default `lab-infra`'s object ID)
 - `alloy_config_template`: Alloy config template name (default: `alloy-config.alloy.j2` - uses template from role's `templates/` directory)
 
 To use custom configuration files, override these variables in your playbook:

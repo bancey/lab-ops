@@ -186,6 +186,8 @@ parameters:
           - Entra-Gatus-Client-ID
           - Entra-Gatus-Client-Secret
           - Gatus-External-Endpoint-Token
+          - Gatus-Basic-Auth-Password
+          - Gatus-Basic-Auth-Password-Bcrypt
         localEnvironments:
           - thanos
           - gamora

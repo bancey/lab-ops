@@ -1,0 +1,131 @@
+# Front door for gatus_{{ inventory_hostname }}: the only thing publishing :8080 on this host.
+#
+# Gatus runs with security.basic. Two kinds of client reach it through here:
+#  - Machines (Home Assistant's core Gatus integration, Glance) send their own
+#    "Authorization: Basic" header. It is passed through untouched and Gatus itself checks it.
+#  - Browsers send no Basic header. They are sent through the lab's shared oauth2-proxy
+#    (auth.tiny, Entra ID, gated on the {{ gatus_sso_allowed_group_name }} group), and once that
+#    session checks out this proxy adds the Basic header on their behalf.
+# Rendered with the Basic credentials inline, hence mode 0600.
+
+worker_processes 1;
+
+events {
+  worker_connections 256;
+}
+
+http {
+  access_log /dev/stdout;
+  error_log /dev/stderr warn;
+
+  # Docker's embedded DNS. Every upstream below is a variable, so names are resolved per request
+  # instead of at startup: nginx still starts while Gatus is restarting or tiny is down.
+  resolver 127.0.0.11 valid=30s ipv6=off;
+
+  # The oauth2-proxy cookie carries Entra tokens and runs to several KB (the same reason Gatus
+  # has a raised read-buffer-size).
+  large_client_header_buffers 4 32k;
+  proxy_buffer_size 32k;
+  proxy_buffers 8 32k;
+  client_max_body_size 1m;
+
+  map $http_authorization $gatus_client_has_basic {
+    "~*^Basic\s" 1;
+    default 0;
+  }
+
+  # BunkerWeb terminates TLS in front of this, so rebuild the browser-facing URL for the
+  # post-login redirect from the forwarded headers when they are present.
+  map $http_x_forwarded_proto $gatus_public_scheme {
+    "" $scheme;
+    default $http_x_forwarded_proto;
+  }
+  map $http_x_forwarded_host $gatus_public_host {
+    "" $host;
+    default $http_x_forwarded_host;
+  }
+
+  server {
+    listen 8080;
+    # Relative redirects: this sits behind BunkerWeb, so nginx's own idea of host and port
+    # (:8080, plain http) is not the URL the browser is on.
+    absolute_redirect off;
+
+    set $gatus_upstream "http://gatus_{{ inventory_hostname }}:8080";
+
+    # Unauthenticated in Gatus itself and used by machines, so no SSO in front of them:
+    # liveness checks, and scheduled jobs pushing results with their own bearer token
+    # (mariadb.yaml backups).
+    location = /health {
+      proxy_pass $gatus_upstream;
+    }
+    location ~ ^/api/v1/endpoints/[^/]+/external$ {
+      proxy_pass $gatus_upstream;
+    }
+
+    location / {
+      # A client presenting Basic credentials is a machine: skip SSO and let Gatus judge them.
+      # (The rewrite phase runs before auth_request, so this return pre-empts it.)
+      error_page 418 = @client_basic;
+      if ($gatus_client_has_basic) {
+        return 418;
+      }
+
+      auth_request /_oauth2/auth;
+      error_page 401 = @oauth2_signin;
+      # An auth subrequest that cannot reach oauth2-proxy (tiny or Entra down) surfaces as 500.
+      # Fall back to a Basic challenge so a browser can still get in with the break-glass
+      # credentials; its retry carries the header and takes the @client_basic path.
+      error_page 500 = @basic_challenge;
+
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto $gatus_public_scheme;
+      proxy_set_header X-Forwarded-Host $gatus_public_host;
+      proxy_set_header Authorization "Basic {{ (gatus_basic_username ~ ':' ~ gatus_basic_password) | b64encode }}";
+      # Gatus has no use for the SSO cookie; dropping it keeps request headers small.
+      proxy_set_header Cookie "";
+      proxy_pass $gatus_upstream;
+    }
+
+    # Break glass when SSO cannot complete, e.g. Entra is down while auth.tiny is up, so the
+    # 401 path still redirects to a sign-in that fails. Visiting this path asks for Basic
+    # credentials. The browser then keeps sending them for the whole site, so every later request
+    # takes the @client_basic path. Wrong credentials get Gatus's own 401 and another prompt.
+    location = /basic-auth {
+      if ($gatus_client_has_basic) {
+        return 302 /;
+      }
+      add_header WWW-Authenticate 'Basic realm="Gatus"' always;
+      return 401;
+    }
+
+    location @client_basic {
+      proxy_pass $gatus_upstream;
+    }
+
+    location = /_oauth2/auth {
+      internal;
+      set $oauth2_auth_url "https://{{ gatus_sso_auth_host }}/oauth2/auth?allowed_groups={{ gatus_sso_allowed_group_id }}";
+      proxy_pass $oauth2_auth_url;
+      proxy_pass_request_body off;
+      proxy_set_header Content-Length "";
+      proxy_set_header Host {{ gatus_sso_auth_host }};
+      proxy_set_header Cookie $http_cookie;
+      proxy_set_header X-Forwarded-Uri $request_uri;
+      proxy_ssl_server_name on;
+      proxy_ssl_name {{ gatus_sso_auth_host }};
+      proxy_ssl_verify on;
+      proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+    }
+
+    location @basic_challenge {
+      add_header WWW-Authenticate 'Basic realm="Gatus"' always;
+      return 401;
+    }
+
+    location @oauth2_signin {
+      return 302 https://{{ gatus_sso_auth_host }}/oauth2/start?rd=$gatus_public_scheme://$gatus_public_host$request_uri;
+    }
+  }
+}

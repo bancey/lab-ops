@@ -5,3 +5,18 @@
 gatus_config_template: "gatus-config.yaml.j2"
 alloy_config_template: "alloy-config.alloy.j2"
 gatus_discord_webhook_url: ""
+
+# Gatus auth. When both Basic secrets are set, Gatus runs with security.basic behind the
+# gatus_proxy_<host> nginx, which gives browsers SSO via the shared oauth2-proxy. Otherwise the
+# Gatus config falls back to native OIDC (if its client secrets are set), and then to no auth.
+gatus_basic_username: gatus
+gatus_basic_password: ""
+# The bcrypt hash of gatus_basic_password (e.g. "$2b$10$..."), not base64: the template encodes it.
+gatus_basic_password_bcrypt: ""
+gatus_basic_enabled: >-
+  {{ (gatus_basic_password | trim | length > 0) and (gatus_basic_password_bcrypt | trim | length > 0) }}
+gatus_sso_auth_host: auth.tiny.heimelska.co.uk
+# lab-infra: the same tier the forwardAuth chain-infra middleware and the OpenZiti #home-infra
+# policy use for monitoring UIs. Object ID, because that is what the groups claim carries.
+gatus_sso_allowed_group_id: 9f02f086-29dd-4e8c-be4a-c34bed1ee9ee
+gatus_sso_allowed_group_name: lab-infra

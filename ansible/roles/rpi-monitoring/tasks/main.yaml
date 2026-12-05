@@ -10,6 +10,7 @@
     - /opt/stacks
     - /opt/gatus/config
     - /opt/gatus/data
+    - /opt/gatus/proxy
     - /opt/alloy
     - /opt/alloy/config
 
@@ -19,9 +20,22 @@
     dest: /opt/gatus/config/config.yaml
     owner: root
     group: root
-    # Holds the Discord webhook, OIDC client secret and external-endpoint token. The Gatus image
+    # Holds the Discord webhook, auth secrets and external-endpoint token. The Gatus image
     # is FROM scratch with no USER, so it runs as root and still reads a root-only file.
     mode: '0600'
+
+- name: Copy Gatus auth proxy configuration
+  template:
+    src: gatus-proxy-nginx.conf.j2
+    dest: /opt/gatus/proxy/nginx.conf
+    owner: root
+    group: root
+    # Holds the Basic credentials it injects for SSO'd browsers; the nginx master runs as root.
+    mode: '0600'
+  # Its checksum goes into the proxy service's spec (see stacks/monitoring.stack.yml.j2), which
+  # is what restarts nginx on a config change.
+  register: gatus_proxy_config
+  when: gatus_basic_enabled | bool
 
 - name: Copy Alloy configuration template
   template:
@@ -46,6 +60,25 @@
   changed_when: false
   run_once: true
   delegate_to: "{{ rpi_swarm_primary_manager_resolved }}"
+
+# docker stack deploy runs without --prune, so a proxy left over from a Basic-auth deploy would
+# keep host port 8080 and Gatus could never take it back for the OIDC fallback.
+- name: Remove Gatus auth proxies when Basic auth is off
+  command: >-
+    docker service rm
+    {{ rpi_monitoring_stack_name | default('rpi_monitoring') }}_gatus_proxy_{{ item }}
+  loop: "{{ rpi_monitoring_gatus_hosts }}"
+  register: gatus_proxy_removal
+  changed_when: gatus_proxy_removal.rc == 0
+  failed_when:
+    - gatus_proxy_removal.rc != 0
+    - "'not found' not in (gatus_proxy_removal.stderr | lower)"
+    - "'no such service' not in (gatus_proxy_removal.stderr | lower)"
+  run_once: true
+  delegate_to: "{{ rpi_swarm_primary_manager_resolved }}"
+  when:
+    - not (gatus_basic_enabled | bool)
+    - not ansible_check_mode
 
 - name: Deploy monitoring swarm stack
   command: docker stack deploy -c /opt/stacks/monitoring.stack.yml {{ rpi_monitoring_stack_name | default('rpi_monitoring') }}
