@@ -98,8 +98,24 @@ az keyvault secret set --vault-name bancey-vault -n Gatus-Basic-Auth-Password --
 az keyvault secret set --vault-name bancey-vault -n Gatus-Basic-Auth-Password-Bcrypt --value "$HASH"
 ```
 
+**Create both secrets before the first deployment that carries this change.** The pipeline
+downloads every listed secret, and that download step lives in the external `azuredevops-lib`
+template, so it isn't known to tolerate a missing one. Ansible's `errors='ignore'` fallback only
+helps once the playbook is running.
+
 Then run the `rpi-ha.yaml` deployment and update the password in Home Assistant (each Gatus
 entry → Reconfigure) and anywhere else that sends it.
+
+Home Assistant must use the **core** `gatus` integration (2026.8+); the old HACS
+`ullbergm/homeassistant-gatus` one only works against an unauthenticated Gatus. To switch:
+
+1. Delete the custom integration's Gatus entries, uninstall it from the Marketplace and restart.
+2. Add core Gatus once per instance: URL `http://<thanos|gamora>.heimelska.co.uk:8080`, username
+   `gatus`, the password above, and the API key left empty.
+3. Fix anything that read the old entities. The core binary sensors are
+   connectivity sensors, **on when the endpoint is up** (the custom ones were problem sensors,
+   on when down). Each is named `<group> <name>`, the same name on both instances, instead of
+   `Gatus (<host>) …`.
 
 Browser access now needs `lab-infra`. Previously it was anyone in the tenant, because Gatus can't
 authorize on groups. Browser SSO also now depends on tiny's oauth2-proxy. That's acceptable for a
@@ -318,7 +334,8 @@ Then re-run the playbook. Every other property the playbook sets (`issuer-url`, 
 | Need Kubernetes | The k3s `admin` kubeconfig on any control-plane node bypasses OIDC entirely |
 | Locked out of everything web | Twingate + `kubectl` remain independent of Entra. `kubectl -n oauth2-proxy scale deploy/oauth2-proxy --replicas=0` does **not** restore access — it makes the middleware fail. Revert the chain on the affected IngressRoute instead. |
 | Vikunja / Paperless | Local login is deliberately left enabled on both |
-| Need Gatus with tiny or Entra down | Browse as usual. When nginx can't reach `auth.tiny` it answers with a Basic challenge instead. Sign in as user `gatus` with `Gatus-Basic-Auth-Password` from Key Vault. Direct `http://<thanos\|gamora>.heimelska.co.uk:8080` works too |
+| Need Gatus, `auth.tiny` down | Browse as usual. When nginx can't reach `auth.tiny` it answers with a Basic challenge instead. Sign in as user `gatus` with `Gatus-Basic-Auth-Password` from Key Vault |
+| Need Gatus, Entra down but `auth.tiny` up | The normal path still redirects to an Entra sign-in that fails. Open `https://gatus.<thanos\|gamora>.heimelska.co.uk/basic-auth` instead. It asks for the same Basic credentials and then sends you to `/`. Scripts: `curl -u gatus:… …/api/v1/endpoints/statuses` |
 
 Check the auth layer first when several services fail at once:
 

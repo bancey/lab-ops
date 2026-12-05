@@ -62,6 +62,12 @@ services:
     image: nginx:1.31.10-alpine
     volumes:
       - /opt/gatus/proxy/nginx.conf:/etc/nginx/nginx.conf:ro
+    environment:
+      # Checksum of this host's rendered nginx.conf. nginx doesn't watch its config, and swarm
+      # doesn't notice a bind-mounted file change, so a new value here is what rolls the task.
+      # It lives in the service spec, so a run that dies after writing the file but before
+      # deploying still restarts nginx on the next successful deploy.
+      GATUS_PROXY_CONFIG_SHA1: "{{ (hostvars[gatus_host].gatus_proxy_config | default({})).checksum | default('') }}"
     ports:
       - target: 8080
         published: 8080

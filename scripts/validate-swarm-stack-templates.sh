@@ -48,6 +48,11 @@ render_plan = [
 			"rpi_monitoring_adguard_exporter_replicas": 1,
 			"rpi_monitoring_gatus_hosts": ["thanos", "gamora"],
 			"gatus_basic_enabled": True,
+			"hostvars": {
+				"thanos": {"gatus_proxy_config": {"checksum": "0" * 40}},
+				# gamora deliberately missing, as under --limit: must still render.
+				"gamora": {},
+			},
 		},
 	),
 ]

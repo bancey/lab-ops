@@ -47,6 +47,9 @@ http {
 
   server {
     listen 8080;
+    # Relative redirects: this sits behind BunkerWeb, so nginx's own idea of host and port
+    # (:8080, plain http) is not the URL the browser is on.
+    absolute_redirect off;
 
     set $gatus_upstream "http://gatus_{{ inventory_hostname }}:8080";
 
@@ -85,6 +88,18 @@ http {
       proxy_pass $gatus_upstream;
     }
 
+    # Break glass when SSO cannot complete, e.g. Entra is down while auth.tiny is up, so the
+    # 401 path still redirects to a sign-in that fails. Visiting this path asks for Basic
+    # credentials. The browser then keeps sending them for the whole site, so every later request
+    # takes the @client_basic path. Wrong credentials get Gatus's own 401 and another prompt.
+    location = /basic-auth {
+      if ($gatus_client_has_basic) {
+        return 302 /;
+      }
+      add_header WWW-Authenticate 'Basic realm="Gatus"' always;
+      return 401;
+    }
+
     location @client_basic {
       proxy_pass $gatus_upstream;
     }
@@ -105,7 +120,7 @@ http {
     }
 
     location @basic_challenge {
-      add_header WWW-Authenticate 'Basic realm="Gatus (SSO unavailable)"' always;
+      add_header WWW-Authenticate 'Basic realm="Gatus"' always;
       return 401;
     }
 
