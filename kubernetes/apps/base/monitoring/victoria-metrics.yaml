@@ -8,7 +8,7 @@ spec:
   releaseName: victoria-metrics
   chart:
     spec:
-      version: 0.50.0
+      version: 0.52.0
       chart: victoria-metrics-single
       sourceRef:
         kind: HelmRepository
