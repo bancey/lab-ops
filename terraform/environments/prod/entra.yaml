@@ -19,6 +19,10 @@ groups:
     description: "Infrastructure and monitoring UIs"
     members:
       - abance@bancey.xyz
+      # Guest account the browser signs in with. It already holds lab-admins, lab-users and
+      # lab-media, granted outside Terraform; listing those here would fail on create until
+      # imported. lab-infra is what Gatus and Smokeping require.
+      - alex.bance_live.co.uk#EXT#@banceyxyz.onmicrosoft.com
 
   lab-developers:
     description: "Developers - database access over OpenZiti (PostgreSQL, MariaDB)"
