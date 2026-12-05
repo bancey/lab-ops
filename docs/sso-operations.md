@@ -183,6 +183,7 @@ This is defence in depth, not convenience:
 | VictoriaMetrics, VictoriaLogs | The Pi swarm's Alloy pushes to `/api/v1/write` and `/insert/loki/api/v1/push` over these Ingresses. Gating the whole host breaks metrics and log ingestion — see "Known follow-ups". |
 | `auth.tiny` / `auth.wanda` | Serves the sign-in redirect and callback. Gating it is a redirect loop. |
 | Headlamp | Already native OIDC; forwardAuth on top would mean two logins. |
+| zigbee2mqtt `/gatus-probe` (exact path only) | Gatus' health check. It is rewritten to `/` and serves only the static frontend shell; the rest of the host, including the `/api` control websocket, stays behind `chain-admins`. |
 
 ## First-time setup
 

@@ -202,14 +202,19 @@ endpoints:
       - type: discord
         send-on-resolved: true
 {% endif %}
-  # Behind Entra SSO, so an unauthenticated probe gets redirected rather than served the UI.
-  # The 302 still proves Traefik, the route and oauth2-proxy are alive.
+  # The UI is behind Entra SSO, so this hits /gatus-probe: an SSO-free Traefik route that
+  # serves only the frontend's index page (kubernetes/apps/tiny/zigbee2mqtt-gatus-probe-*).
+  # A 200 means zigbee2mqtt itself answered; a down pod gives Traefik's 502/503.
+  # ignore-redirect: if that route ever disappears, the request falls through to SSO, and
+  # following its 302 would land on Entra's login page with a misleading 200.
   - name: zigbee2mqtt
     group: services
-    url: "https://zigbee2mqtt.tiny.heimelska.co.uk"
+    url: "https://zigbee2mqtt.tiny.heimelska.co.uk/gatus-probe"
     interval: 1m
+    client:
+      ignore-redirect: true
     conditions:
-      - "[STATUS] == 302"
+      - "[STATUS] == 200"
 {% if discord_enabled %}
     alerts:
       - type: discord

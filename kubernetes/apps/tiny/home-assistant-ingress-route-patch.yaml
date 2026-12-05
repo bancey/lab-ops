@@ -40,6 +40,18 @@ metadata:
   namespace: home-assistant
 spec:
   routes:
+    # Exact path only, no SSO: Gatus' health probe (see zigbee2mqtt-gatus-probe-middleware.yaml).
+    # Explicit priority so it always beats the catch-all host rule below.
+    - match: Host(`zigbee2mqtt.tiny.heimelska.co.uk`) && Path(`/gatus-probe`)
+      kind: Rule
+      priority: 1000
+      services:
+        - name: zigbee2mqtt
+          port: 8080
+      middlewares:
+        - name: default-headers
+          namespace: traefik
+        - name: zigbee2mqtt-gatus-probe
     - match: Host(`zigbee2mqtt.tiny.heimelska.co.uk`)
       kind: Rule
       services:
