@@ -9,3 +9,14 @@ install_pkgs:
 disable_multipath: true
 reboot_hosts: false
 reboot_timeout: 600
+# Kernel to boot instead of the newest installed, e.g. "7.0.0-38". Empty boots the newest.
+# A host not already running it is rebooted, one at a time. See tasks/kernel-pin.yaml.
+kernel_pin_version: ""
+# Host to check node readiness from after a reboot: the first master of this host's own k3s
+# cluster (hosts are named <cluster>-..., as in k3s.yaml), looked up in the whole inventory
+# so it still works under --limit. Hosts outside a k3s cluster fall back to themselves and
+# skip the check, because k3s isn't installed on them.
+prep_control_node: >-
+  {{ (groups['all'] | select('match', '^' ~ (inventory_hostname.split('-')[0] | regex_escape) ~ '-master')
+      | first | default(inventory_hostname))
+     if '-' in inventory_hostname else inventory_hostname }}
