@@ -20,6 +20,8 @@
   ansible.builtin.apt:
     name: "*"
     state: latest
+- name: Pin the kernel
+  ansible.builtin.include_tasks: kernel-pin.yaml
 - name: Get installed packages
   ansible.builtin.package_facts:
     manager: auto
@@ -65,7 +67,7 @@
     - { limit_type: 'soft', limit_item: 'nproc', value: '65536' }
     - { limit_type: 'hard', limit_item: 'nproc', value: '65536' }
 - name: Reboot hosts one at a time
-  when: reboot_hosts | bool
+  when: reboot_hosts | bool or kernel_pin_reboot_needed | bool
   throttle: 1
   block:
     - name: Reboot host
@@ -75,10 +77,35 @@
         reboot_timeout: "{{ reboot_timeout }}"
         pre_reboot_delay: 0
         post_reboot_delay: 30
-        test_command: uptime
+        # The reboot task runs one host at a time and waits for this, so on a k3s node the
+        # next host doesn't go down until k3s is running again here. Plain hosts pass on uptime.
+        test_command: >-
+          uptime && { ! test -e /usr/local/bin/k3s
+          || systemctl is-active --quiet k3s
+          || systemctl is-active --quiet k3s-agent; }
     - name: Wait for host to come back online
       ansible.builtin.wait_for_connection:
         connect_timeout: 20
         sleep: 5
         delay: 5
         timeout: "{{ reboot_timeout }}"
+    # throttle applies per task, so this runs once every host has rebooted. Skipped on a
+    # fresh VM, where k3s isn't installed yet.
+    - name: Check whether k3s is installed on the control node
+      ansible.builtin.stat:
+        path: /usr/local/bin/k3s
+      register: prep_k3s_binary
+      delegate_to: "{{ prep_control_node }}"
+    - name: Wait for the node to be Ready in Kubernetes
+      ansible.builtin.command:
+        cmd: k3s kubectl wait --for=condition=Ready node/{{ inventory_hostname }} --timeout={{ reboot_timeout }}s
+      delegate_to: "{{ prep_control_node }}"
+      changed_when: false
+      when: prep_k3s_binary.stat.exists
+    - name: Check the pinned kernel is running
+      ansible.builtin.command:
+        cmd: uname -r
+      register: prep_kernel_after
+      changed_when: false
+      failed_when: prep_kernel_after.stdout != kernel_pin_version ~ '-generic'
+      when: kernel_pin_version | length > 0
