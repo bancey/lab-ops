@@ -97,7 +97,7 @@
       "customType": "regex",
       "description": "Kernel the wanda k3s nodes are pinned to (kernel_pin_version, ansible/roles/prep)",
       "managerFilePatterns": [
-        "/^ansible/hosts\\.yaml$/"
+        "/^ansible/group_vars/wanda_k3s_cluster\\.yaml$/"
       ],
       "matchStrings": [
         "kernel_pin_version: \"(?<currentValue>\\d+\\.\\d+\\.\\d+-\\d+)\""

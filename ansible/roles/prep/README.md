@@ -47,7 +47,7 @@ Whether to reboot hosts after preparation tasks complete. When enabled, hosts wi
 **Default:** `""`  
 Kernel ABI version to boot instead of the newest installed, e.g. `"7.0.0-38"`. The role installs that kernel, makes it GRUB's default via `/etc/default/grub.d/99-kernel-pin.cfg`, and reboots any host not already running it, one at a time, even when `reboot_hosts` is false. Newer kernels are still installed by the package upgrade, just not booted. Set it back to `""` to remove the pin and boot the newest kernel; that change takes effect at the next reboot.
 
-Set for `wanda_k3s_cluster` in `hosts.yaml` while Ubuntu 26.04's 7.0.0-42 and later kernels crash .NET apps ([LP#2174483](https://bugs.launchpad.net/bugs/2174483)).
+Set for `wanda_k3s_cluster` in `group_vars/wanda_k3s_cluster.yaml` (not `hosts.yaml`, which Terraform regenerates) while Ubuntu 26.04's 7.0.0-42 and later kernels crash .NET apps ([LP#2174483](https://bugs.launchpad.net/bugs/2174483)).
 
 ### `reboot_timeout`
 **Type:** Integer (seconds)  
