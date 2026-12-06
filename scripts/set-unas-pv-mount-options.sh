@@ -38,13 +38,17 @@ if ! jq -e 'any(.[]; . == "nfsvers=4.1")' <<<"$want" >/dev/null; then
 fi
 
 # name|namespace/claim|current mountOptions, for each PV of the class that differs.
-mapfile -t stale < <(
+# Assigned first so set -e stops on a failed query: mapfile reading a process substitution would
+# swallow it and report that every PV already matches.
+stale_rows="$(
   kc get pv -o json | jq -r --arg sc "$STORAGE_CLASS" --argjson want "$want" '
     .items[]
     | select(.spec.storageClassName == $sc)
     | select((.spec.mountOptions // []) != $want)
     | "\(.metadata.name)|\(.spec.claimRef.namespace // "-")/\(.spec.claimRef.name // "-")|\(.spec.mountOptions // [] | tojson)"'
-)
+)"
+stale=()
+[[ -n "$stale_rows" ]] && mapfile -t stale <<<"$stale_rows"
 
 if [[ ${#stale[@]} -eq 0 ]]; then
   echo "Every $STORAGE_CLASS PV on $CONTEXT already has $want."
