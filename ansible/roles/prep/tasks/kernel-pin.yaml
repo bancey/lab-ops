@@ -33,11 +33,35 @@
   when: kernel_pin_version | length == 0
   register: kernel_pin_grub_removed
 
+# grub-mkconfig writes GRUB_DEFAULT into grub.cfg as `set default="..."`. Regenerating
+# whenever grub.cfg disagrees with the drop-in, not only when the drop-in changes, means a
+# run where update-grub failed is retried next time instead of leaving the old default.
+- name: Read GRUB's generated default entry
+  ansible.builtin.command:
+    cmd: grep -F 'set default="Advanced options for Ubuntu>Ubuntu, with Linux ' /boot/grub/grub.cfg
+  register: kernel_pin_grub_default
+  changed_when: false
+  failed_when: kernel_pin_grub_default.rc > 1
+  check_mode: false
+
 - name: Regenerate the GRUB config
   ansible.builtin.command:
     cmd: update-grub
-  when: kernel_pin_grub_set is changed or kernel_pin_grub_removed is changed
+  when: >-
+    kernel_pin_grub_set is changed or kernel_pin_grub_removed is changed
+    or (kernel_pin_version | length > 0
+        and kernel_pin_grub_wanted not in kernel_pin_grub_default.stdout)
+    or (kernel_pin_version | length == 0 and kernel_pin_grub_default.rc == 0)
   changed_when: true
+  vars:
+    kernel_pin_grub_wanted: 'set default="Advanced options for Ubuntu>Ubuntu, with Linux {{ kernel_pin_version }}-generic"'
+
+# Confirms update-grub took effect before anything reboots on it.
+- name: Check GRUB defaults to the pinned kernel
+  ansible.builtin.command:
+    cmd: grep -qF 'set default="Advanced options for Ubuntu>Ubuntu, with Linux {{ kernel_pin_version }}-generic"' /boot/grub/grub.cfg
+  when: kernel_pin_version | length > 0 and not ansible_check_mode
+  changed_when: false
 
 # A typo in the version, or a change in Ubuntu's menu titles, would make GRUB quietly fall
 # back to the first entry, the newest kernel. Catch that before rebooting into it.

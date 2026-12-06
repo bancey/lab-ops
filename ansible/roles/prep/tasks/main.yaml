@@ -89,19 +89,26 @@
         sleep: 5
         delay: 5
         timeout: "{{ reboot_timeout }}"
-    # throttle applies per task, so this runs once every host has rebooted. Skipped on a
-    # fresh VM, where k3s isn't installed yet.
+    # throttle applies per task, so this runs once every host has rebooted. Only for hosts
+    # already in a cluster: k3s must be on this host and on the control node. A new node
+    # joining an existing cluster isn't installed until after prep, so it can't be Ready
+    # yet; k3s.yaml's "Wait for all nodes to be ready" checks it after the install.
+    - name: Check whether k3s is installed on this host
+      ansible.builtin.stat:
+        path: /usr/local/bin/k3s
+      register: prep_k3s_here
     - name: Check whether k3s is installed on the control node
       ansible.builtin.stat:
         path: /usr/local/bin/k3s
-      register: prep_k3s_binary
+      register: prep_k3s_control
       delegate_to: "{{ prep_control_node }}"
+      when: prep_k3s_here.stat.exists
     - name: Wait for the node to be Ready in Kubernetes
       ansible.builtin.command:
         cmd: k3s kubectl wait --for=condition=Ready node/{{ inventory_hostname }} --timeout={{ reboot_timeout }}s
       delegate_to: "{{ prep_control_node }}"
       changed_when: false
-      when: prep_k3s_binary.stat.exists
+      when: prep_k3s_here.stat.exists and prep_k3s_control.stat.exists
     - name: Check the pinned kernel is running
       ansible.builtin.command:
         cmd: uname -r
