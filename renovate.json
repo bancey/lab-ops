@@ -92,6 +92,21 @@
         "image:\\s*(?<depName>[^\\s:]+):(?<currentValue>[^\\s@]+)"
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Kernel the wanda k3s nodes are pinned to (kernel_pin_version, ansible/roles/prep)",
+      "managerFilePatterns": [
+        "/^ansible/hosts\\.yaml$/"
+      ],
+      "matchStrings": [
+        "kernel_pin_version: \"(?<currentValue>\\d+\\.\\d+\\.\\d+-\\d+)\""
+      ],
+      "depNameTemplate": "linux-image-generic",
+      "datasourceTemplate": "deb",
+      "registryUrlTemplate": "https://archive.ubuntu.com/ubuntu?suite=resolute-updates&components=main&binaryArch=amd64",
+      "extractVersionTemplate": "^(?<version>\\d+\\.\\d+\\.\\d+-\\d+)",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)$"
     }
   ],
   "packageRules": [
@@ -119,6 +134,20 @@
         "patch"
       ],
       "automerge": true
+    },
+    {
+      "description": "Ubuntu 26.04 kernels 7.0.0-42 to -44 crash .NET apps in containers (LP#2174483). Only offer -45 or later, and never auto-merge a kernel",
+      "matchDatasources": [
+        "deb"
+      ],
+      "matchPackageNames": [
+        "linux-image-generic"
+      ],
+      "allowedVersions": "/^7\\.0\\.0-(4[5-9]|[5-9][0-9]|[1-9][0-9]{2,})$/",
+      "automerge": false,
+      "prBodyNotes": [
+        "Before merging: check [LP#2174483](https://bugs.launchpad.net/bugs/2174483) is fixed in this kernel. Merging alone doesn't deploy it: also bump wanda's `ansible_trigger` in `terraform/environments/prod/prod.tfvars` on this PR so the pipeline re-runs the k3s playbook, which reboots the nodes one at a time."
+      ]
     }
   ]
 }
