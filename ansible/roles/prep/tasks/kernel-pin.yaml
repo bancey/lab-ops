@@ -4,6 +4,20 @@
 #
 # The pin is a GRUB default rather than an apt hold, so "Upgrade all packages" can still
 # install newer kernels; they just aren't booted until the pin is changed or removed.
+# Hosts that don't boot with GRUB (the Raspberry Pis) have no grub.cfg. With no pin set
+# they skip all the GRUB tasks below; a pin there is a mistake, so stop before changing them.
+- name: Check for a GRUB config
+  ansible.builtin.stat:
+    path: /boot/grub/grub.cfg
+  register: kernel_pin_grub_cfg
+
+- name: Refuse a kernel pin on a host without GRUB
+  ansible.builtin.fail:
+    msg: >-
+      kernel_pin_version is set for {{ inventory_hostname }}, but it has no
+      /boot/grub/grub.cfg, so the pin can't be applied. Unset it for this host.
+  when: kernel_pin_version | length > 0 and not kernel_pin_grub_cfg.stat.exists
+
 - name: Install the pinned kernel
   when: kernel_pin_version | length > 0
   ansible.builtin.apt:
@@ -43,15 +57,17 @@
   changed_when: false
   failed_when: kernel_pin_grub_default.rc > 1
   check_mode: false
+  when: kernel_pin_grub_cfg.stat.exists
 
 - name: Regenerate the GRUB config
   ansible.builtin.command:
     cmd: update-grub
   when: >-
-    kernel_pin_grub_set is changed or kernel_pin_grub_removed is changed
-    or (kernel_pin_version | length > 0
-        and kernel_pin_grub_wanted not in kernel_pin_grub_default.stdout)
-    or (kernel_pin_version | length == 0 and kernel_pin_grub_default.rc == 0)
+    kernel_pin_grub_cfg.stat.exists
+    and (kernel_pin_grub_set is changed or kernel_pin_grub_removed is changed
+         or (kernel_pin_version | length > 0
+             and kernel_pin_grub_wanted not in kernel_pin_grub_default.stdout)
+         or (kernel_pin_version | length == 0 and kernel_pin_grub_default.rc == 0))
   changed_when: true
   vars:
     kernel_pin_grub_wanted: 'set default="Advanced options for Ubuntu>Ubuntu, with Linux {{ kernel_pin_version }}-generic"'
