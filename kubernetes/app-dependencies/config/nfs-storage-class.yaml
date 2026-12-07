@@ -31,6 +31,9 @@ metadata:
   name: unas-nfs-csi
   annotations:
     storageclass.kubernetes.io/is-default-class: "true"
+    # A StorageClass's parameters are immutable: let Flux delete and recreate it when they change
+    # (e.g. the share path). Existing PVs are unaffected: they keep their own copy of the path.
+    kustomize.toolkit.fluxcd.io/force: enabled
 provisioner: nfs.csi.k8s.io
 parameters:
   server: storage.heimelska.co.uk
