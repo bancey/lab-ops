@@ -4,7 +4,7 @@ Wanda's k3s cluster keeps no state on its VMs. Everything is on NFS, in two plac
 
 | What | Where | How it's attached |
 |---|---|---|
-| App config (Sonarr, Radarr, Prowlarr, SABnzbd, Plex, Jellyfin config + cache, Seerr) | UNAS Pro 8 (`storage.heimelska.co.uk`), share `/var/nfs/shared/Wanda_K8S`, one folder per PVC (`<namespace>/<pvc>`) | `unas-nfs-csi` storage class, PVCs in `kubernetes/apps/wanda/unas-config-pvcs.yaml` |
+| App config (Sonarr, Radarr, Prowlarr, SABnzbd, Plex, Jellyfin config + cache, Seerr) | UNAS Pro 8 (`storage.heimelska.co.uk`), share `/Wanda_K8S`, one folder per PVC (`<namespace>/<pvc>`); see [unas-storage.md](unas-storage.md) | `unas-nfs-csi` storage class, PVCs in `kubernetes/apps/wanda/unas-config-pvcs.yaml` |
 | Media (Plex/Jellyfin libraries, Sonarr/Radarr data, SABnzbd downloads) | The 4 × 8TB ZFS pool `wanda-data`, kept separate from the UNAS on purpose. Served over NFS as `10.151.14.15:/mnt/wanda-data/media/{public,private}` | Static `*-pv.yaml` / `*-pvc.yaml` in `kubernetes/apps/wanda` |
 
 Every export squashes all clients to a single owner, so apps can write whatever uid they run as:

@@ -42,7 +42,7 @@ parameters:
 # NFSv4.1 (UniFi Drive 4.6.4+) keeps locking in the protocol. v3 needs a separate lock service (NLM),
 # and SQLite databases on these volumes (Plex, *arr apps, Home Assistant) stalled on it.
 # A StorageClass's mountOptions are only copied into a PV when it's provisioned: existing PVs need
-# scripts/set-unas-pv-mount-options.sh, then a pod restart to remount.
+# scripts/set-unas-pv-mount-options.sh, then a pod restart to remount (docs/unas-storage.md).
 mountOptions:
   - nfsvers=4.1
   - hard
