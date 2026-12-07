@@ -56,3 +56,6 @@ crash.log
 output-*/
 
 ansible/hosts.yaml
+
+# PV backups written by scripts/rehome-unas-pvs.sh
+pv-backups/
