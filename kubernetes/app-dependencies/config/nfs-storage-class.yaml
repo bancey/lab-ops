@@ -34,7 +34,7 @@ metadata:
 provisioner: nfs.csi.k8s.io
 parameters:
   server: storage.heimelska.co.uk
-  share: /var/nfs/shared/Tiny_K8S
+  share: /Tiny_K8S
   subDir: ${pvc.metadata.namespace}/${pvc.metadata.name}
 # NFSv4.1 (UniFi Drive 4.6.4+) keeps locking in the protocol. v3 needs a separate lock service (NLM),
 # and SQLite databases on these volumes (Plex, *arr apps, Home Assistant) stalled on it.

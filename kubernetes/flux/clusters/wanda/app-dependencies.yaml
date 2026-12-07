@@ -98,7 +98,7 @@ spec:
     - patch: |
         - op: replace
           path: /parameters/share
-          value: /var/nfs/shared/Wanda_K8S
+          value: /Wanda_K8S
       target:
         kind: StorageClass
         name: unas-nfs-csi
