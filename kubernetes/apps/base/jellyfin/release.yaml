@@ -27,11 +27,13 @@ spec:
     # Configure options applied to all pods
     defaultPodOptions:
       automountServiceAccountToken: false
+      # No fsGroup: every NFS export squashes clients to one owner (media → 3002, UNAS → 977:988),
+      # so the kubelet's chown to the fsGroup never sticks. With nfs.csi.k8s.io's fsGroupPolicy:
+      # File, OnRootMismatch then always sees a mismatch, and the kubelet walks the whole media
+      # library on every start before the pod can run.
       securityContext:
         runAsUser: 568
         runAsGroup: 568
-        fsGroup: 568
-        fsGroupChangePolicy: "OnRootMismatch"
 
     controllers:
       # Configure the main controller
