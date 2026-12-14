@@ -8,7 +8,7 @@ spec:
   releaseName: victoria-logs
   chart:
     spec:
-      version: 0.13.14
+      version: 0.13.15
       chart: victoria-logs-single
       sourceRef:
         kind: HelmRepository
