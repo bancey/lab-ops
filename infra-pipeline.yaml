@@ -37,8 +37,9 @@ parameters:
         address: "thanos.heimelska.co.uk"
       - name: gamora
         address: "gamora.heimelska.co.uk"
-      - name: nebula
-        address: "nebula.heimelska.co.uk"
+      # nebula temporarily excluded: its USB boot drive is failing (read I/O errors). Restore once reimaged on SSD.
+      # - name: nebula
+      #   address: "nebula.heimelska.co.uk"
       - name: hela
         address: "hela.heimelska.co.uk"
       - name: loki
@@ -191,7 +192,8 @@ parameters:
         localEnvironments:
           - thanos
           - gamora
-          - nebula
+          # nebula temporarily excluded: its USB boot drive is failing (read I/O errors). Restore once reimaged on SSD.
+          # - nebula
         dependsOn:
           - generate_ansible_inventory
       - deployment: nut_server_ansible
@@ -265,7 +267,8 @@ parameters:
           - Cloudflare-Lab-API-Token
         localEnvironments:
           - loki
-          - nebula
+          # nebula temporarily excluded: its USB boot drive is failing (read I/O errors). Restore once reimaged on SSD.
+          # - nebula
         dependsOn:
           - generate_ansible_inventory
           - prod_dns
