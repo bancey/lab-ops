@@ -36,6 +36,10 @@ spec:
             env:
               TZ: Europe/London
               DOCKER_ENABLE_SECURITY: "false"
+              # oauth2-proxy's session cookie (_lab_oauth2_proxy, holding the Entra tokens) is
+              # sent to every *.heimelska.co.uk host and on its own exceeds Jetty's 8KB default
+              # request-header limit, so the forwardAuth'd request was rejected with a 431.
+              SERVER_MAX_HTTP_REQUEST_HEADER_SIZE: 64KB
             resources:
               requests:
                 cpu: 500m
