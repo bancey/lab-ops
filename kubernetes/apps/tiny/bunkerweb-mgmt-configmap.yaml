@@ -33,10 +33,12 @@ data:
   gatus.gamora.heimelska.co.uk_REVERSE_PROXY_URL: "/"
   gatus.gamora.heimelska.co.uk_WHITELIST_IP: "10.0.0.0/8 172.16.0.0/12 192.168.0.0/16"
   CUSTOM_CONF_HTTP_upstream: |
+    # IPs, not hostnames: nginx resolves upstream servers at config load and
+    # rejects the whole config if any lookup fails, taking every site down.
     upstream pve-tiny {
-      server hela.heimelska.co.uk:8006;
-      server thor.heimelska.co.uk:8006;
-      server loki.heimelska.co.uk:8006;
+      server 10.151.14.12:8006;  # hela
+      server 10.151.14.13:8006;  # thor
+      server 10.151.14.14:8006;  # loki
     }
   tiny-pve.heimelska.co.uk_REVERSE_PROXY_HOST: "https://pve-tiny"
   tiny-pve.heimelska.co.uk_WHITELIST_IP: "10.0.0.0/8 172.16.0.0/12 192.168.0.0/16"

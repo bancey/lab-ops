@@ -65,6 +65,12 @@ services:
 {% endfor %}
   bunkerweb:
     image: bunkerity/bunkerweb:1.6.20
+    # Pin resolvers to both AdGuard instances. Otherwise Docker builds the
+    # container's DNS config from the host resolv.conf at creation time, and a
+    # container created while local DNS is down keeps a broken resolver.
+    dns:
+      - 10.151.14.5  # thanos AdGuard
+      - 10.151.14.6  # gamora AdGuard
     ports:
       - target: 8080
         published: 80
