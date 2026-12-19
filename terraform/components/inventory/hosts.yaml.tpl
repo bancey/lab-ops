@@ -19,9 +19,8 @@ all:
           ansible_host: 10.151.14.5
         gamora:
           ansible_host: 10.151.14.6
-        # nebula temporarily excluded: its USB boot drive is failing (read I/O errors). Restore once reimaged on SSD.
-        # nebula:
-        #   ansible_host: 10.151.14.7
+        nebula:
+          ansible_host: 10.151.14.7
     proxmox_hosts:
       vars:
         ansible_user: root
@@ -65,8 +64,7 @@ all:
     openziti_private_routers:
       hosts:
         openziti:
-        # nebula temporarily excluded: its USB boot drive is failing (read I/O errors). Restore once reimaged on SSD.
-        # nebula:
+        nebula:
     openziti_routers:
       children:
         openziti_public_routers:
