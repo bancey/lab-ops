@@ -107,6 +107,37 @@
       "registryUrlTemplate": "https://archive.ubuntu.com/ubuntu?suite=resolute-updates&components=main&binaryArch=amd64",
       "extractVersionTemplate": "^(?<version>\\d+\\.\\d+\\.\\d+-\\d+)",
       "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "OpenZiti: the Ansible package pin and the ziti CLI the pipelines download",
+      "managerFilePatterns": [
+        "/^ansible/roles/openziti/defaults/main\\.yaml$/",
+        "/^infra-pipeline\\.yaml$/",
+        "/^ziti-sync-pipeline\\.yaml$/"
+      ],
+      "matchStrings": [
+        "openziti_version: \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\"",
+        "cacheKeyPrefix: '\"ziti-v(?<currentValue>\\d+\\.\\d+\\.\\d+)\"'",
+        "openziti/ziti/releases/download/v(?<currentValue>\\d+\\.\\d+\\.\\d+)/",
+        "ziti-linux-amd64-(?<currentValue>\\d+\\.\\d+\\.\\d+)\\.tar\\.gz"
+      ],
+      "depNameTemplate": "openziti/ziti",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "ziti-edge-tunnel on the pipeline agents (steps/ziti-connect.yaml in azuredevops-lib)",
+      "managerFilePatterns": [
+        "/^infra-pipeline\\.yaml$/"
+      ],
+      "matchStrings": [
+        "- name: zitiTunnelVersion\\s+value: \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "depNameTemplate": "openziti/ziti-tunnel-sdk-c",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v(?<version>.+)$"
     }
   ],
   "packageRules": [
@@ -148,6 +179,14 @@
       "prBodyNotes": [
         "Before merging: check [LP#2174483](https://bugs.launchpad.net/bugs/2174483) is fixed in this kernel. Merging alone doesn't deploy it: also bump wanda's `ansible_trigger` in `terraform/environments/prod/prod.tfvars` on this PR so the pipeline re-runs the k3s playbook, which reboots the nodes one at a time."
       ]
+    },
+    {
+      "description": "Controller, routers and the ziti CLI must run the same OpenZiti version. An upgrade restarts the controller and every router, so it's reviewed rather than auto-merged. Last, so it overrides the auto-merge rule above",
+      "matchPackageNames": [
+        "openziti/ziti"
+      ],
+      "groupName": "openziti",
+      "automerge": false
     }
   ]
 }

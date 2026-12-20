@@ -64,9 +64,12 @@ Twingate and the go/no-go decision are in [openziti-vs-twingate.md](openziti-vs-
 
 ## Deployment flow
 
-The `openziti_ansible` stage runs after `vps_hardening_ansible`, `prod_dns`,
-`prod_entra` and `tiny_virtual_machines`. It reaches the VPS through the temporary OVH rule #18 and
-the home hosts through Twingate. The playbook has four plays:
+The `vps_ansible` stage (`vps-hardening.yaml` then `openziti.yaml`) runs after
+`generate_ansible_inventory` and `prod_entra` only. It reaches the VPS through the temporary OVH
+rule #18 and the home routers through the pipeline's tunnel ([Pipeline access](#pipeline-access)).
+It isn't gated on the home hosts being reachable, so the pipeline can still repair the controller
+when the overlay is down: a router that can't be reached fails its own tasks, and the controller
+plays skip it rather than re-enrolling it. The playbook has four plays:
 
 1. **Install** the packages (`openziti-controller` and/or `openziti-router`) from the
    OpenZiti apt repo. Each router records whether it already has an identity
@@ -168,6 +171,52 @@ Every identity may use every router, and every service may traverse every router
 The password is only used to create the default admin at bootstrap and to log the CLI
 in. Rotating it in Key Vault alone does **not** change it in the controller. Run
 `ziti edge update authenticator updb -s` first, then update Key Vault.
+
+### Pipeline access
+
+`infra-pipeline.yaml` reaches home through OpenZiti: every stage with `localEnvironments`, and
+`check_hosts_online`, starts with `steps/ziti-connect.yaml` from `azuredevops-lib`. That step
+installs `ziti-edge-tunnel` (version `zitiTunnelVersion` in the pipeline's variables, bumped by
+Renovate), loads the identity from the Key Vault secret `OpenZiti-Pipeline-Identity`, and waits
+until `thanos.heimelska.co.uk` resolves through the tunnel.
+
+The identity is `azure-devops-pipeline` (`openziti_identities` in
+`ansible/group_vars/openziti_controller.yaml`), a JWT identity with role attribute `pipeline`. The
+`pipeline-dial-pipeline` policy grants it every service tagged `pipeline` in `openziti.yaml`:
+
+| Service | What the pipeline uses it for |
+|---|---|
+| `ssh`, `pipeline-ssh` | SSH to every inventory host. Ansible uses addresses, so `pipeline-ssh` intercepts `10.151.14.0/24` |
+| `k8s-nodes` | SSH and 6443 on the k3s VLANs |
+| `pve-*`, `pipeline-apis` | The Proxmox API (`virtual-machines`), by name or address |
+| `rpi-hosts`, `pipeline-apis` | The AdGuard API on thanos and gamora (`prod_dns`) |
+
+It's a long-lived credential, like the Twingate service key it replaces: anyone holding the
+identity file can dial those services. Re-enroll it to rotate it (below).
+
+#### Enrolling it
+
+The identity only exists after `vps_ansible` has run, and the pipeline needs it to reach home, so
+the first run uses Twingate:
+
+1. Run the pipeline on `main` with **Tunnel to the home network** set to `twingate`. `vps_ansible`
+   creates the identity and writes its JWT to the VPS, and `prod_openziti` creates the services
+   and the Dial policy.
+2. Within 3 hours (the JWT's lifetime), enroll it and store the identity file:
+
+   ```bash
+   ssh ubuntu@vps01.heimelska.co.uk sudo cat /opt/openziti/artifacts/azure-devops-pipeline.jwt > pipeline.jwt
+   ssh ubuntu@vps01.heimelska.co.uk sudo rm /opt/openziti/artifacts/azure-devops-pipeline.jwt
+   ziti edge enroll --jwt pipeline.jwt --out pipeline.json
+   az keyvault secret set --vault-name bancey-vault --name OpenZiti-Pipeline-Identity --file pipeline.json
+   shred -u pipeline.jwt pipeline.json
+   ```
+
+3. Run the pipeline again with the default `ziti`.
+
+To rotate it: `sudo ziti edge delete identity azure-devops-pipeline` on the VPS, then repeat the
+steps above. Until Twingate is removed, `twingate` stays available as a fallback: the Twingate
+resources the pipeline's service account needs are still active.
 
 ### OVH edge firewall
 
@@ -590,8 +639,16 @@ Two variants, used by `ssh`, `k8s-nodes`, `network-appliances` and `matter`:
 The target sees connections from the hosting router (10.151.14.230 or 10.151.14.7), not
 the client, so allow-lists such as `pg_hba.conf` or NAS export rules have to admit those.
 
+If the pipeline needs the service too, add the `pipeline` role attribute alongside the tier
+([Pipeline access](#pipeline-access)).
+
+Services live in `openziti.yaml` rather than being generated from `dns.yaml` (as the `twingate:`
+blocks are): a record is one name, while a service is a set of names and ports with an access tier.
+
 Intercept the real hostname rather than `*.ziti`, so TLS certificates and OIDC redirect
-URIs keep working. While Twingate runs, a device with both clients conflicts on the same
+URIs keep working. The BunkerWeb front names (`sonarr.heimelska.co.uk`, `tiny-pve`, ...) are
+deliberately not services: use the `<app>.<cluster>` names, which reach Traefik directly. The front
+names stop working remotely when Twingate is removed. While Twingate runs, a device with both clients conflicts on the same
 name: disconnect Twingate to test, or set `twingate.is_active: false` on the resource in
 `dns.yaml` to move it fully to Ziti.
 
@@ -741,11 +798,17 @@ from the `openziti_*` inventory groups, the DNS entries (`ziti.heimelska.co.uk` 
 
 ## Next phases
 
-- **Cutover**: move the remaining Twingate resources into `openziti.yaml`, then
-  remove the `twingate` component, connectors and k8s release. Remove the public
-  `hass.heimelska.co.uk` record and close the home router's 443 port-forward, so
-  Home Assistant is only reachable over Ziti. The pipeline's own access to home hosts
-  also needs moving off Twingate, e.g. a ziti-edge-tunnel step on the agent.
+- **Cutover** ([#1611](https://github.com/bancey/lab-ops/issues/1611)). Done: the services, the
+  pipeline's [access](#pipeline-access), and `hass.heimelska.co.uk` as a Ziti service. Left, in
+  order:
+  1. Restore the controller from a backup onto a new VPS ([Restore](#restore-untested-runbook-verify-before-relying-on-it)),
+     because once Twingate is gone a lost VPS also cuts the pipeline off from home.
+  2. Check the Android Home Assistant app works through Ziti Mobile Edge, including notifications
+     and location updates in the background.
+  3. Remove the `twingate` component and stage, the `twingate:` blocks in `dns.yaml`, the
+     connectors (network stack, `rpi-ha.yaml`), the k8s release, the pipeline's `tunnel`
+     parameter and the `Twingate-*` secrets. Remove the public `hass.heimelska.co.uk` record and
+     close the home router's 443 port-forward, so Home Assistant is only reachable over Ziti.
 - The group attribute sync is a workaround for attributes only being set at enrollment.
   Drop it, along with `ziti-sync-pipeline.yaml`, if OpenZiti gains a way to refresh claims
   on authentication. Until then, consider shortening the 15-minute revocation delay if it

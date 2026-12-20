@@ -25,6 +25,8 @@
   changed_when: openziti_result.stdout | length > 0
   when:
     - not ansible_check_mode
+    # Skips routers that were unreachable this run (see enroll.yaml)
+    - hostvars[item].openziti_router is defined
     - hostvars[item].openziti_router.tunneler_enabled | bool
 
 # External authentication. Signers and auth policies are reconciled: created if missing,
