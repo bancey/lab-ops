@@ -23,7 +23,7 @@ resources:
   repositories:
     - repository: azuredevops-lib
       type: github
-      ref: refs/heads/feat/support-multiple-playbooks
+      ref: refs/heads/main
       name: bancey/azuredevops-lib
       endpoint: bancey
 
