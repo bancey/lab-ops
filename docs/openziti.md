@@ -391,8 +391,9 @@ long.
 Both modes install the `ziti` CLI at the same version as the controller and routers
 (`openziti_version` in `ansible/roles/openziti/defaults/main.yaml`). Renovate bumps that pin and
 the CLI pins in `infra-pipeline.yaml` (`prod_openziti` `preSteps`) and `ziti-sync-pipeline.yaml`
-in one PR. The pin is exact and the role doesn't allow downgrades, so a host upgraded past it by
-hand fails the play until the pin catches up. The flags used were checked against the v2.0.6 source: `edge login --ca <file>`, `edge list identities -j`
+in one PR. The role holds the packages (`apt-mark hold`), so the VPS's dist-upgrade and manual
+`apt upgrade`s leave them at the pin; only a change to `openziti_version` moves them. Don't
+`apt-mark unhold` and upgrade one by hand: the next run fails as a downgrade until the pin matches. The flags used were checked against the v2.0.6 source: `edge login --ca <file>`, `edge list identities -j`
 (the raw API response: `.data[].externalId`, `.data[].roleAttributes`,
 `.meta.pagination.totalCount`) and `edge update identity <id> --role-attributes a,b`. That
 flag replaces the whole list, and an empty value clears it.
