@@ -63,6 +63,18 @@
     - (openziti_router_config_raw.content | b64decode | from_yaml).listeners | default([])
       | selectattr('binding', 'equalto', 'tunnel') | map(attribute='options.mode') | list != [openziti_router_mode]
 
+# The service runs /usr/bin/ziti directly, and dpkg replaces that file on upgrade, so a
+# process still running the old binary shows its executable as deleted. This also catches
+# an upgrade whose run failed before the restart below.
+- name: Check whether ziti-router runs a replaced binary
+  ansible.builtin.shell: >-
+    pid="$(systemctl show -p MainPID --value ziti-router)";
+    if [ "${pid:-0}" -gt 0 ] && readlink "/proc/$pid/exe" | grep -q '(deleted)$';
+    then echo stale; fi
+  register: openziti_router_binary
+  changed_when: false
+  when: not ansible_check_mode
+
 # Also after an upgrade: the package doesn't restart the service itself, so the old
 # version would keep running. Services hosted by this router drop until it reconnects.
 - name: Restart router to load the tunnel listener or new version
@@ -72,6 +84,7 @@
   when:
     - not ansible_check_mode
     - (openziti_router_tunnel_config is changed) or (openziti_install is changed)
+      or (openziti_router_binary.stdout == 'stale')
 
 - name: Enable and start router
   ansible.builtin.systemd:

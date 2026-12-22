@@ -199,7 +199,7 @@ identity file can dial those services. Re-enroll it to rotate it (below).
 The identity only exists after `vps_ansible` has run, and the pipeline needs it to reach home, so
 the first run uses Twingate:
 
-1. Run the pipeline on `main` with **Tunnel to the home network** set to `twingate`. `vps_ansible`
+1. Run the pipeline on `main` with **Tunnel to the home network** left at its default, `twingate`. `vps_ansible`
    creates the identity and writes its JWT to the VPS, and `prod_openziti` creates the services
    and the Dial policy.
 2. Within 3 hours (the JWT's lifetime), enroll it and store the identity file:
@@ -212,7 +212,10 @@ the first run uses Twingate:
    shred -u pipeline.jwt pipeline.json
    ```
 
-3. Run the pipeline again with the default `ziti`.
+3. Run the pipeline with **Tunnel to the home network** set to `ziti` and check every stage
+   reaches home.
+4. Change the `tunnel` default in `infra-pipeline.yaml` to `ziti` in a PR, so PR and `main` runs
+   use it without the override.
 
 To rotate it: `sudo ziti edge delete identity azure-devops-pipeline` on the VPS, then repeat the
 steps above. Until Twingate is removed, `twingate` stays available as a fallback: the Twingate

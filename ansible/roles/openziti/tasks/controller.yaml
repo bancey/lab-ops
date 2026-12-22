@@ -49,6 +49,18 @@
   ansible.builtin.include_tasks: console.yaml
   when: openziti_cli.stat.exists
 
+# The service runs /usr/bin/ziti directly, and dpkg replaces that file on upgrade, so a
+# process still running the old binary shows its executable as deleted. This also catches
+# an upgrade whose run failed before the restart below.
+- name: Check whether ziti-controller runs a replaced binary
+  ansible.builtin.shell: >-
+    pid="$(systemctl show -p MainPID --value ziti-controller)";
+    if [ "${pid:-0}" -gt 0 ] && readlink "/proc/$pid/exe" | grep -q '(deleted)$';
+    then echo stale; fi
+  register: openziti_ctrl_binary
+  changed_when: false
+  when: not ansible_check_mode
+
 # The package only restarts the service after a database migration, so an upgrade would
 # otherwise leave the old version running. Routers reconnect on their own; clients see a
 # short outage.
@@ -58,7 +70,7 @@
     state: restarted
   when:
     - not ansible_check_mode
-    - openziti_install is changed
+    - (openziti_install is changed) or (openziti_ctrl_binary.stdout == 'stale')
 
 - name: Enable and start controller
   ansible.builtin.systemd:
