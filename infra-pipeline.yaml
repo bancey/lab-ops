@@ -34,7 +34,7 @@ parameters:
   - name: tunnel
     displayName: Tunnel to the home network
     type: string
-    default: ziti
+    default: twingate
     values:
       - ziti
       - twingate
