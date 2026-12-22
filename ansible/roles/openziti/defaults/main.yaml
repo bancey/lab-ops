@@ -65,7 +65,7 @@ openziti_router_role_attributes: "{{ ['public-routers'] if openziti_router_publi
 # Controller, routers and the ziti CLI in infra-pipeline.yaml and ziti-sync-pipeline.yaml stay on
 # one version: Renovate bumps all of them in one PR (the "openziti" group in renovate.json), so a
 # new router can't join on a different version than the controller. Empty installs the latest.
-openziti_version: "2.0.6"
+openziti_version: "2.0.9"
 openziti_apt_repo: https://packages.openziti.org/zitipax-openziti-deb-stable
 openziti_apt_key: https://get.openziti.io/tun/package-repos.gpg
 

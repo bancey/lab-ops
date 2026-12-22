@@ -388,11 +388,11 @@ So after a user is **removed** from a group, they keep access for up to 15 minut
 the next scheduled run. Delete their identity, or run the script by hand, if that's too
 long.
 
-Both modes install the `ziti` CLI pinned to **v2.0.6**, the latest release when this was
-written. The controller installs the latest package (`openziti_version: ""`), so bump the
-pin in `infra-pipeline.yaml` (`prod_openziti` `preSteps`) and `ziti-sync-pipeline.yaml`
-together when the controller moves to a new major or minor version. The flags used were
-checked against the v2.0.6 source: `edge login --ca <file>`, `edge list identities -j`
+Both modes install the `ziti` CLI at the same version as the controller and routers
+(`openziti_version` in `ansible/roles/openziti/defaults/main.yaml`). Renovate bumps that pin and
+the CLI pins in `infra-pipeline.yaml` (`prod_openziti` `preSteps`) and `ziti-sync-pipeline.yaml`
+in one PR. The pin is exact and the role doesn't allow downgrades, so a host upgraded past it by
+hand fails the play until the pin catches up. The flags used were checked against the v2.0.6 source: `edge login --ca <file>`, `edge list identities -j`
 (the raw API response: `.data[].externalId`, `.data[].roleAttributes`,
 `.meta.pagination.totalCount`) and `edge update identity <id> --role-attributes a,b`. That
 flag replaces the whole list, and an empty value clears it.
