@@ -394,7 +394,10 @@ the CLI pins in `infra-pipeline.yaml` (`prod_openziti` `preSteps`) and `ziti-syn
 in one PR. The role holds the packages (`apt-mark hold`), so the VPS's dist-upgrade and manual
 `apt upgrade`s leave them at the pin; only a change to `openziti_version` moves them. Don't
 `apt-mark unhold` and upgrade one by hand: the next run fails as a downgrade until the pin
-matches. The flags used were checked against the v2.0.6 source: `edge login --ca <file>`,
+matches. The packages don't restart their services on upgrade, so the role does: after an
+upgrade it restarts the controller, waits for its API, then restarts each router and waits until
+the controller reports it online. Expect a short outage of every service while that runs. The
+flags used were checked against the v2.0.6 source: `edge login --ca <file>`,
 `edge list identities -j`
 (the raw API response: `.data[].externalId`, `.data[].roleAttributes`,
 `.meta.pagination.totalCount`) and `edge update identity <id> --role-attributes a,b`. That
