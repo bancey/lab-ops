@@ -26,6 +26,11 @@ service_edge_router_policies:
 #   home-infra   lab-infra                   Smokeping, Grafana, Victoria*, Gatus
 #   home-data    lab-admins, lab-developers  PostgreSQL, MariaDB/ProxySQL
 #   ziti-admin   openziti_admins (Ansible)   Ziti Admin Console (hosted on the VPS, not at home)
+#   pipeline     azure-devops-pipeline       What infra-pipeline.yaml needs at home: SSH to every
+#                (JWT identity, Ansible)     inventory host, Proxmox and AdGuard APIs, k8s APIs
+#
+# pipeline is an extra role on top of a tier, not a tier of its own: a service the pipeline needs
+# keeps its tier (usually home-admin) and adds pipeline.
 service_policies:
   # Binding is not per role: the home routers' tunneler identities (tagged by Ansible) host all
   - name: home-routers-bind-home-services
@@ -52,6 +57,11 @@ service_policies:
     type: Dial
     entra_groups: [lab-admins, lab-developers]
     service_roles: ["#home-data"]
+  # The pipeline's JWT identity (openziti_identities in ansible/group_vars/openziti_controller.yaml)
+  - name: pipeline-dial-pipeline
+    type: Dial
+    identity_roles: ["#pipeline"]
+    service_roles: ["#pipeline"]
   # The admin console listens on the controller's loopback on vps01, so only that router's
   # tunneler identity (tagged by Ansible, group_vars/openziti_public_routers.yaml) can host it
   - name: console-hosts-bind-ziti-console
@@ -72,35 +82,42 @@ service_policies:
 # host_address the routers forward to the name (or IP) the client dialled, if it is one of the
 # intercept_addresses. ports takes several ports, and the dialled one is forwarded.
 #
-# BunkerWeb front names (sonarr.heimelska.co.uk, tiny-pve, ...) are left out: through the tunnel the
-# <app>.<cluster> names reach Traefik directly. hass.heimelska.co.uk and plex.bancey.xyz are left
-# out too, so their public and LAN paths (mobile apps, TVs) are untouched.
+# Services are declared here rather than generated from dns.yaml: dns.yaml is one record per name,
+# while a service is a set of names and ports with an access tier, and its twingate: blocks go
+# away with Twingate.
+#
+# BunkerWeb front names (sonarr.heimelska.co.uk, tiny-pve, ...) are left out on purpose: through the
+# tunnel the <app>.<cluster> names reach Traefik directly, and the front names stop working remotely
+# once Twingate is removed. plex.bancey.xyz is left out too, so its public and LAN paths (TVs) are
+# untouched.
 # While Twingate still runs, a device running both clients conflicts on these names: turn the
 # resource off first (twingate.is_active: false in dns.yaml) or test with Twingate disconnected.
+# The host resources stay active until Twingate is removed, as the pipeline's fallback (its tunnel
+# parameter in infra-pipeline.yaml).
 services:
   - name: pve-hela
-    role_attributes: [home-services, home-admin]
+    role_attributes: [home-services, home-admin, pipeline]
     intercept_addresses: [hela.heimelska.co.uk]
     port: 8006
     host_address: 10.151.14.12
   - name: pve-loki
-    role_attributes: [home-services, home-admin]
+    role_attributes: [home-services, home-admin, pipeline]
     intercept_addresses: [loki.heimelska.co.uk]
     port: 8006
     host_address: 10.151.14.14
   - name: pve-thor
-    role_attributes: [home-services, home-admin]
+    role_attributes: [home-services, home-admin, pipeline]
     intercept_addresses: [thor.heimelska.co.uk]
     port: 8006
     host_address: 10.151.14.13
   - name: pve-wanda
-    role_attributes: [home-services, home-admin]
+    role_attributes: [home-services, home-admin, pipeline]
     intercept_addresses: [wanda.heimelska.co.uk]
     port: 8006
     host_address: 10.151.14.11
   # SSH to the hosts Twingate allows it on. The k3s nodes are in k8s-nodes below.
   - name: ssh
-    role_attributes: [home-services, home-admin]
+    role_attributes: [home-services, home-admin, pipeline]
     intercept_addresses:
       - wanda.heimelska.co.uk
       - hela.heimelska.co.uk
@@ -125,9 +142,18 @@ services:
   # SSH and the API server on the k3s VLANs, as the banceylab-*-k8s Twingate resources. kubectl
   # still signs in with Entra (the API servers' OIDC). tiny's API is the haproxy VIP 10.151.16.200.
   - name: k8s-nodes
-    role_attributes: [home-services, home-admin]
+    role_attributes: [home-services, home-admin, pipeline]
     intercept_addresses: [10.151.15.0/24, 10.151.16.0/24]
     ports: [22, 6443]
+  # The Pi swarm hosts' own web ports, as the thanos/gamora/nebula Twingate resources. The pipeline's
+  # AdGuard provider (prod_dns) talks to thanos and gamora here; SSH is in ssh above.
+  - name: rpi-hosts
+    role_attributes: [home-services, home-admin, pipeline]
+    intercept_addresses:
+      - thanos.heimelska.co.uk
+      - gamora.heimelska.co.uk
+      - nebula.heimelska.co.uk
+    ports: [80, 443, 8000]
   - name: network-appliances
     role_attributes: [home-services, home-admin]
     intercept_addresses: [unifi.heimelska.co.uk, storage.heimelska.co.uk]
@@ -178,6 +204,13 @@ services:
       - pelican.tiny.heimelska.co.uk
     port: 443
     host_address: 10.151.24.10
+  # The Home Assistant name the companion apps use. BunkerWeb serves it, as for the public path.
+  # Until the public record is removed, a phone without the tunnel still uses Cloudflare.
+  - name: hass
+    role_attributes: [home-services, home-users]
+    intercept_addresses: [hass.heimelska.co.uk]
+    port: 443
+    host_address: 10.151.14.4
   - name: tiny-infra
     role_attributes: [home-services, home-infra]
     intercept_addresses:
@@ -247,6 +280,26 @@ services:
     intercept_addresses: [sql.heimelska.co.uk]
     port: 3306
     host_address: 10.151.14.219
+  # The pipeline by address, as its Twingate resources allowed (they were addressed by IP). The
+  # Ansible inventory reaches hosts by IP, and the whole /24 is used so a new VM in the generated
+  # inventory needs no change here. Pipeline only: on a laptop, intercepting LAN addresses would send
+  # traffic for them through the overlay even at home.
+  - name: pipeline-ssh
+    role_attributes: [home-services, pipeline]
+    intercept_addresses: [10.151.14.0/24]
+    port: 22
+  # The Proxmox (8006) and AdGuard (80/443/8000) APIs by address, in case Key Vault's
+  # *-Proxmox-URL or Adguard-*-Host secrets hold IPs rather than names
+  - name: pipeline-apis
+    role_attributes: [home-services, pipeline]
+    intercept_addresses:
+      - 10.151.14.5   # thanos
+      - 10.151.14.6   # gamora
+      - 10.151.14.11  # wanda
+      - 10.151.14.12  # hela
+      - 10.151.14.13  # thor
+      - 10.151.14.14  # loki
+    ports: [80, 443, 8000, 8006]
   # Ziti Admin Console. Not #home-services: the home routers can't reach the VPS loopback.
   # There is no public DNS record for the name; the tunneler resolves it. Signing in to the
   # console is Entra too, and only openziti_admins (Ansible group vars) can administer. Port

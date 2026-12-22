@@ -28,7 +28,12 @@ openziti_admins:
 
 # Clients sign in with Entra ID instead (below). JWT identities are still supported for
 # devices that can't, e.g. headless tunnelers; their JWT lands in /opt/openziti/artifacts.
-openziti_identities: []
+openziti_identities:
+  # The Azure DevOps agents (steps/ziti-connect.yaml in azuredevops-lib). Enrolled once by hand
+  # and kept in Key Vault as OpenZiti-Pipeline-Identity; see "Pipeline access" in docs/openziti.md.
+  # #pipeline is what the pipeline-dial-pipeline policy in openziti.yaml selects.
+  - name: azure-devops-pipeline
+    role_attributes: [pipeline]
 
 # "Sign in with Microsoft" against the lab-openziti app registration
 # (terraform/environments/prod/entra.yaml), for tunnelers and the admin console alike. openziti_entra_client_id is supplied by the

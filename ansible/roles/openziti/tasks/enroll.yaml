@@ -3,6 +3,11 @@
 # openziti_routers that has no identity yet (or re-enrolls it, e.g. after the host
 # was rebuilt) and exposes the one-time JWTs as openziti_enrollment_tokens, keyed by
 # inventory hostname, for the router play to consume.
+#
+# A router that couldn't be reached in the first play has no recorded state
+# (openziti_router undefined) and is skipped, rather than failing the controller or
+# being re-enrolled. The home routers are only reachable through the overlay, so this
+# is what lets the pipeline repair the controller while the overlay is down.
 
 - name: Issue router enrollment tokens
   ansible.builtin.shell: |
@@ -25,6 +30,7 @@
   loop: "{{ groups['openziti_routers'] }}"
   when:
     - not ansible_check_mode
+    - hostvars[item].openziti_router is defined
     - not hostvars[item].openziti_router_enrolled | default(false)
   register: openziti_router_tokens
   changed_when: true
@@ -58,4 +64,5 @@
   changed_when: openziti_result.stdout | length > 0
   when:
     - not ansible_check_mode
+    - hostvars[item].openziti_router is defined
     - hostvars[item].openziti_router.tunneler_enabled | bool

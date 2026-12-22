@@ -243,6 +243,8 @@ dns:
   pelican.heimelska.co.uk:
     record: 10.151.14.4
     twingate:
+      # Served by OpenZiti (terraform/environments/prod/openziti.yaml)
+      is_active: false
       network: banceylab
       protocols:
         allow_icmp: false
@@ -257,10 +259,8 @@ dns:
           policy: DENY_ALL
       access:
         groups:
-          - pelican
           - all
-        service_accounts:
-          - Pelican
+        service_accounts: []
   pelican.tiny.heimelska.co.uk:
     record: 10.151.24.10
   smokeping.heimelska.co.uk:
@@ -322,6 +322,8 @@ dns:
   wanda-mgmt.heimelska.co.uk:
     record: 10.151.14.4
     twingate:
+      # Served by OpenZiti (terraform/environments/prod/openziti.yaml)
+      is_active: false
       network: banceylab
       protocols:
         allow_icmp: false
@@ -340,6 +342,8 @@ dns:
   wings-thor.heimelska.co.uk:
     record: 10.151.14.100
     twingate:
+      # Served by OpenZiti (terraform/environments/prod/openziti.yaml)
+      is_active: false
       network: banceylab
       protocols:
         allow_icmp: false
@@ -354,10 +358,8 @@ dns:
           policy: DENY_ALL
       access:
         groups:
-          - pelican
           - all
         service_accounts:
-          - Pelican
           - AzureDevOps
   adguard.thanos.heimelska.co.uk:
     record: 10.151.14.4
@@ -432,6 +434,8 @@ dns:
   hass.heimelska.co.uk:
     record: 10.151.14.4
     twingate:
+      # Served by OpenZiti (terraform/environments/prod/openziti.yaml)
+      is_active: false
       network: banceylab
       protocols:
         allow_icmp: false

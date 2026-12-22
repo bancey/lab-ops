@@ -37,10 +37,10 @@ jobs:
     steps:
       - template: steps/install-tools.yaml@azuredevops-lib
         parameters:
-          cacheKeyPrefix: '"ziti-v2.0.6"'
+          cacheKeyPrefix: '"ziti-v2.0.9"'
           tools:
             - name: ziti
-              downloadUrl: https://github.com/openziti/ziti/releases/download/v2.0.6/ziti-linux-amd64-2.0.6.tar.gz
+              downloadUrl: https://github.com/openziti/ziti/releases/download/v2.0.9/ziti-linux-amd64-2.0.9.tar.gz
       - task: AzureCLI@2
         displayName: Sync Entra Groups To Ziti Identity Attributes
         inputs:

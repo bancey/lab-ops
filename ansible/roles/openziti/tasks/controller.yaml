@@ -49,6 +49,29 @@
   ansible.builtin.include_tasks: console.yaml
   when: openziti_cli.stat.exists
 
+# The service runs /usr/bin/ziti directly, and dpkg replaces that file on upgrade, so a
+# process still running the old binary shows its executable as deleted. This also catches
+# an upgrade whose run failed before the restart below.
+- name: Check whether ziti-controller runs a replaced binary
+  ansible.builtin.shell: >-
+    pid="$(systemctl show -p MainPID --value ziti-controller)";
+    if [ "${pid:-0}" -gt 0 ] && readlink "/proc/$pid/exe" | grep -q '(deleted)$';
+    then echo stale; fi
+  register: openziti_ctrl_binary
+  changed_when: false
+  when: not ansible_check_mode
+
+# The package only restarts the service after a database migration, so an upgrade would
+# otherwise leave the old version running. Routers reconnect on their own; clients see a
+# short outage.
+- name: Restart controller after an upgrade
+  ansible.builtin.systemd:
+    name: ziti-controller
+    state: restarted
+  when:
+    - not ansible_check_mode
+    - (openziti_install is changed) or (openziti_ctrl_binary.stdout == 'stale')
+
 - name: Enable and start controller
   ansible.builtin.systemd:
     name: ziti-controller
@@ -61,6 +84,18 @@
     port: "{{ openziti_ctrl_port }}"
     host: 127.0.0.1
     timeout: 120
+  when: not ansible_check_mode
+
+# An open port isn't enough after a restart: wait until the API answers. Loopback only,
+# so the controller's private PKI isn't checked here (the login below checks it).
+- name: Check the controller is serving
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ openziti_ctrl_port }}/edge/client/v1/version"
+    validate_certs: false
+  register: openziti_ctrl_version
+  until: openziti_ctrl_version.status == 200
+  retries: 24
+  delay: 5
   when: not ansible_check_mode
 
 # Log in over loopback against the controller's own root CA so the session doesn't

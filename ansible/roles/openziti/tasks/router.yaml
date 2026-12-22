@@ -63,17 +63,49 @@
     - (openziti_router_config_raw.content | b64decode | from_yaml).listeners | default([])
       | selectattr('binding', 'equalto', 'tunnel') | map(attribute='options.mode') | list != [openziti_router_mode]
 
-- name: Restart router to load the tunnel listener
+# The service runs /usr/bin/ziti directly, and dpkg replaces that file on upgrade, so a
+# process still running the old binary shows its executable as deleted. This also catches
+# an upgrade whose run failed before the restart below.
+- name: Check whether ziti-router runs a replaced binary
+  ansible.builtin.shell: >-
+    pid="$(systemctl show -p MainPID --value ziti-router)";
+    if [ "${pid:-0}" -gt 0 ] && readlink "/proc/$pid/exe" | grep -q '(deleted)$';
+    then echo stale; fi
+  register: openziti_router_binary
+  changed_when: false
+  when: not ansible_check_mode
+
+# Also after an upgrade: the package doesn't restart the service itself, so the old
+# version would keep running. Services hosted by this router drop until it reconnects.
+- name: Restart router to load the tunnel listener or new version
   ansible.builtin.systemd:
     name: ziti-router
     state: restarted
   when:
     - not ansible_check_mode
-    - openziti_router_tunnel_config is changed
+    - (openziti_router_tunnel_config is changed) or (openziti_install is changed)
+      or (openziti_router_binary.stdout == 'stale')
 
 - name: Enable and start router
   ansible.builtin.systemd:
     name: ziti-router
     enabled: true
     state: started
+  when: not ansible_check_mode
+
+# Confirms the router is back after a restart (or an enrollment): the controller only marks
+# it online once it has connected. Uses the CLI session from the controller play.
+- name: Wait for the controller to see the router online
+  ansible.builtin.shell: >-
+    set -o pipefail;
+    ziti edge list edge-routers {{ ('name="' ~ openziti_router_name ~ '"') | quote }} -j
+    | jq -r '.data[0].isOnline // false'
+  args:
+    executable: /bin/bash
+  delegate_to: "{{ groups['openziti_controller'][0] }}"
+  register: openziti_router_online
+  until: openziti_router_online.stdout == 'true'
+  retries: 24
+  delay: 5
+  changed_when: false
   when: not ansible_check_mode

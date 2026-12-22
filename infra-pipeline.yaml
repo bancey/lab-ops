@@ -23,11 +23,21 @@ resources:
   repositories:
     - repository: azuredevops-lib
       type: github
-      ref: refs/heads/feat/support-multiple-playbooks
+      ref: refs/heads/main
       name: bancey/azuredevops-lib
       endpoint: bancey
 
 parameters:
+  # How the agents reach home. twingate is the fallback until Twingate is removed (#1611), and how
+  # the first run after enabling Ziti creates the pipeline's identity; see "Pipeline access" in
+  # docs/openziti.md. Default twingate until OpenZiti-Pipeline-Identity is in Key Vault, then ziti.
+  - name: tunnel
+    displayName: Tunnel to the home network
+    type: string
+    default: twingate
+    values:
+      - ziti
+      - twingate
   - name: local_environments
     type: object
     default:
@@ -159,10 +169,10 @@ parameters:
         preSteps:
           - template: steps/install-tools.yaml@azuredevops-lib
             parameters:
-              cacheKeyPrefix: '"ziti-v2.0.6"'
+              cacheKeyPrefix: '"ziti-v2.0.9"'
               tools:
                 - name: ziti
-                  downloadUrl: https://github.com/openziti/ziti/releases/download/v2.0.6/ziti-linux-amd64-2.0.6.tar.gz
+                  downloadUrl: https://github.com/openziti/ziti/releases/download/v2.0.9/ziti-linux-amd64-2.0.9.tar.gz
   - name: ansible_deployments
     type: object
     default:
@@ -263,14 +273,16 @@ parameters:
           - OpenZiti-Backup-SAS-Token
           - Entra-OpenZiti-Client-ID
           - Cloudflare-Lab-API-Token
-        localEnvironments:
-          - loki
-          - nebula
+        # Not gated on check_hosts_online or on stages that are (prod_dns, the virtual machines),
+        # so the pipeline can still repair the controller over SSH to the VPS when the overlay is
+        # down. The tunnel is still connected if it can be, for the home routers (the openziti VM
+        # and nebula); a router it can't reach fails its own tasks without blocking the controller's
+        # (ansible/roles/openziti/tasks/enroll.yaml). A first build of the openziti VM needs a
+        # re-run once tiny_virtual_machines has created it.
+        optionalTunnel: true
         dependsOn:
           - generate_ansible_inventory
-          - prod_dns
           - prod_entra
-          - tiny_virtual_machines
         preSteps:
           - template: steps/install-tools.yaml@azuredevops-lib
             parameters:
@@ -301,15 +313,25 @@ variables:
     value: banceystatestor
   - name: serviceConnection
     value: "BTCS-PRODUCTION"
+  - name: zitiTunnelVersion
+    value: "1.22.1"
 
 stages:
   - template: stages/check-hosts-online.yaml@azuredevops-lib
     parameters:
-      dependencies: prod_twingate
+      tunnel: ${{ parameters.tunnel }}
       keyVaultName: bancey-vault
-      serviceKeySecretName: Twingate-AzureDevOps-SA-Key
       serviceConnection: $(serviceConnection)
       hosts: ${{ parameters.local_environments }}
+      ${{ if eq(parameters.tunnel, 'ziti') }}:
+        # No dependency on prod_openziti: it waits on vps_ansible, and the services the pipeline
+        # dials already exist. A new one added in the same change is usable from the next run.
+        identitySecretName: OpenZiti-Pipeline-Identity
+        zitiTunnelVersion: $(zitiTunnelVersion)
+        zitiReadinessHosts: [thanos.heimelska.co.uk]
+      ${{ else }}:
+        dependencies: prod_twingate
+        serviceKeySecretName: Twingate-AzureDevOps-SA-Key
   - ${{ each deployment in parameters.terraform_deployments }}:
       - stage: ${{ deployment.deployment }}
         ${{ if and(deployment.localEnvironments, gt(length(join('', deployment.dependsOn)), 0)) }}:
@@ -335,11 +357,20 @@ stages:
               - ${{ if deployment.preSteps }}:
                   - ${{ deployment.preSteps }}
               - ${{ if deployment.localEnvironments }}:
-                  - template: steps/twingate-connect.yaml@azuredevops-lib
-                    parameters:
-                      keyVaultName: bancey-vault
-                      serviceKeySecretName: Twingate-AzureDevOps-SA-Key
-                      serviceConnection: $(serviceConnection)
+                  - ${{ if eq(parameters.tunnel, 'ziti') }}:
+                      - template: steps/ziti-connect.yaml@azuredevops-lib
+                        parameters:
+                          keyVaultName: bancey-vault
+                          identitySecretName: OpenZiti-Pipeline-Identity
+                          serviceConnection: $(serviceConnection)
+                          tunnelVersion: $(zitiTunnelVersion)
+                          readinessHosts: [thanos.heimelska.co.uk]
+                  - ${{ else }}:
+                      - template: steps/twingate-connect.yaml@azuredevops-lib
+                        parameters:
+                          keyVaultName: bancey-vault
+                          serviceKeySecretName: Twingate-AzureDevOps-SA-Key
+                          serviceConnection: $(serviceConnection)
               - ${{ if eq(deployment.component, 'virtual-machines') }}:
                   - template: steps/ansible.yaml@azuredevops-lib
                     parameters:
@@ -382,12 +413,22 @@ stages:
             pool:
               vmImage: $(agentImage)
             steps:
-              - ${{ if ansible_deployment.localEnvironments }}:
-                  - template: steps/twingate-connect.yaml@azuredevops-lib
-                    parameters:
-                      keyVaultName: bancey-vault
-                      serviceKeySecretName: Twingate-AzureDevOps-SA-Key
-                      serviceConnection: $(serviceConnection)
+              - ${{ if or(ansible_deployment.localEnvironments, ansible_deployment.optionalTunnel) }}:
+                  - ${{ if eq(parameters.tunnel, 'ziti') }}:
+                      - template: steps/ziti-connect.yaml@azuredevops-lib
+                        parameters:
+                          keyVaultName: bancey-vault
+                          identitySecretName: OpenZiti-Pipeline-Identity
+                          serviceConnection: $(serviceConnection)
+                          tunnelVersion: $(zitiTunnelVersion)
+                          readinessHosts: [thanos.heimelska.co.uk]
+                          continueOnError: ${{ eq(ansible_deployment.optionalTunnel, true) }}
+                  - ${{ else }}:
+                      - template: steps/twingate-connect.yaml@azuredevops-lib
+                        parameters:
+                          keyVaultName: bancey-vault
+                          serviceKeySecretName: Twingate-AzureDevOps-SA-Key
+                          serviceConnection: $(serviceConnection)
               - script: |
                   git fetch origin main
                   git checkout FETCH_HEAD -- ansible/hosts.yaml
