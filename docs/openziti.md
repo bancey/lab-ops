@@ -393,7 +393,9 @@ Both modes install the `ziti` CLI at the same version as the controller and rout
 the CLI pins in `infra-pipeline.yaml` (`prod_openziti` `preSteps`) and `ziti-sync-pipeline.yaml`
 in one PR. The role holds the packages (`apt-mark hold`), so the VPS's dist-upgrade and manual
 `apt upgrade`s leave them at the pin; only a change to `openziti_version` moves them. Don't
-`apt-mark unhold` and upgrade one by hand: the next run fails as a downgrade until the pin matches. The flags used were checked against the v2.0.6 source: `edge login --ca <file>`, `edge list identities -j`
+`apt-mark unhold` and upgrade one by hand: the next run fails as a downgrade until the pin
+matches. The flags used were checked against the v2.0.6 source: `edge login --ca <file>`,
+`edge list identities -j`
 (the raw API response: `.data[].externalId`, `.data[].roleAttributes`,
 `.meta.pagination.totalCount`) and `edge update identity <id> --role-attributes a,b`. That
 flag replaces the whole list, and an empty value clears it.
@@ -784,11 +786,13 @@ sudo certbot delete --cert-name join.ziti.heimelska.co.uk   # public join URL ce
 sudo certbot delete --cert-name console.ziti.heimelska.co.uk   # admin console cert
 sudo rm -f /usr/local/bin/openziti-public-cert-deploy.sh /usr/local/bin/openziti-console-cert-deploy.sh /etc/letsencrypt/cloudflare-openziti.ini
 sudo rm -rf /etc/systemd/system/ziti-controller.service.d
+sudo apt-mark unhold openziti-controller openziti-router openziti-console openziti   # held by the role; purge refuses held packages
 sudo apt purge -y openziti-controller openziti-router openziti-console openziti
 sudo rm -rf /var/lib/ziti-controller /var/lib/ziti-router /opt/openziti /root/.config/ziti
 
 # nebula
 sudo systemctl disable --now ziti-router
+sudo apt-mark unhold openziti-router openziti
 sudo apt purge -y openziti-router openziti && sudo rm -rf /var/lib/ziti-router
 ```
 

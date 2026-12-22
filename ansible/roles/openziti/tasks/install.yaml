@@ -46,7 +46,9 @@
     name: "{{ item }}"
     selection: "{{ 'hold' if openziti_version else 'install' }}"
   loop: "{{ ['openziti'] + openziti_packages }}"
-  when: not (ansible_check_mode and openziti_repo is changed)
+  # Not in check mode: dpkg_selections fails on a package that isn't installed yet (e.g. a host
+  # gaining openziti-controller in a PR), and the install task above doesn't really run there
+  when: not ansible_check_mode
 
 # False only in check mode before the first real run, when nothing is installed yet;
 # later tasks that need the packages are skipped in that case
