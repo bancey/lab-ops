@@ -812,9 +812,11 @@ the replacement VPS.
    sudo apt update && sudo apt install -y jq openziti=$V openziti-controller=$V openziti-console
    ```
 
-3. Unpack the archive. The systemd files go to `/etc`, the rest to the controller's directory:
+3. Unpack the archive. The systemd files go to `/etc`, the rest to the controller's directory, which
+   the package doesn't create (systemd does, at first start):
 
    ```bash
+   sudo install -d -m 0700 -o ziti-controller -g ziti-controller /var/lib/ziti-controller
    sudo tar xzf restore.tar.gz -C /var/lib/ziti-controller --exclude 'etc/*'
    sudo tar xzf restore.tar.gz -C / etc
    sudo chown -R ziti-controller:ziti-controller /var/lib/ziti-controller
@@ -902,7 +904,18 @@ Until this is finished, nothing at home is reachable over Ziti, for you or for t
 
 1. Order the VPS with the same Ubuntu release. Give the pipeline's SSH key access as `ubuntu`, and
    add the [OVH edge firewall](#ovh-edge-firewall) rules.
-2. Follow steps 1 to 6 above.
+2. Make the controller's name point at the new VPS itself for now. DNS still has the lost one, and
+   step 6's enrollment connects to that name:
+
+   ```bash
+   echo "127.0.0.1 ziti.heimelska.co.uk # restore" | sudo tee -a /etc/hosts
+   ```
+
+   Then follow steps 1 to 6 above, and remove the line again:
+
+   ```bash
+   sudo sed -i '/# restore$/d' /etc/hosts
+   ```
 3. Point `ziti`, `join.ziti` and `vps01` (`.heimelska.co.uk`) at the new VPS **by hand in
    Cloudflare**. The pipeline can't do it: `prod_dns` needs the overlay to reach AdGuard. `nebula`
    and `openziti` reconnect on their own once DNS has updated.
