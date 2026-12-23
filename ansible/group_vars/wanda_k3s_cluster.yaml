@@ -3,4 +3,4 @@
 # Prowlarr) with a general protection fault: https://bugs.launchpad.net/bugs/2174483
 # Pinned to the last good kernel until a fixed one ships, then change or empty this.
 # Renovate proposes 7.0.0-45 and later (renovate.json). See ansible/roles/prep.
-kernel_pin_version: "7.0.0-38"
+kernel_pin_version: "7.0.0-56"
