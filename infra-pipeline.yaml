@@ -29,12 +29,11 @@ resources:
 
 parameters:
   # How the agents reach home. twingate is the fallback until Twingate is removed (#1611), and how
-  # the first run after enabling Ziti creates the pipeline's identity; see "Pipeline access" in
-  # docs/openziti.md. Default twingate until OpenZiti-Pipeline-Identity is in Key Vault, then ziti.
+  # the pipeline's Ziti identity is first created; see "Pipeline access" in docs/openziti.md.
   - name: tunnel
     displayName: Tunnel to the home network
     type: string
-    default: twingate
+    default: ziti
     values:
       - ziti
       - twingate
