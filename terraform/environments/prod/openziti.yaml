@@ -88,7 +88,8 @@ service_policies:
 #
 # BunkerWeb front names (sonarr.heimelska.co.uk, tiny-pve, ...) are left out on purpose: through the
 # tunnel the <app>.<cluster> names reach Traefik directly, and the front names stop working remotely
-# once Twingate is removed. plex.bancey.xyz is left out too, so its public and LAN paths (TVs) are
+# once Twingate is removed. One exception is pipeline-tiny-pve, which only the pipeline can
+# dial. plex.bancey.xyz is left out too, so its public and LAN paths (TVs) are
 # untouched.
 # While Twingate still runs, a device running both clients conflicts on these names: turn the
 # resource off first (twingate.is_active: false in dns.yaml) or test with Twingate disconnected.
@@ -300,6 +301,14 @@ services:
       - 10.151.14.13  # thor
       - 10.151.14.14  # loki
     ports: [80, 443, 8000, 8006]
+  # Key Vault's Tiny-Proxmox-URL, which the virtual-machines component uses for tiny. It goes through
+  # BunkerWeb on purpose: that balances across hela, thor and loki, so one node being down doesn't
+  # break the stage. Pipeline only: people use the pve-* services.
+  - name: pipeline-tiny-pve
+    role_attributes: [home-services, pipeline]
+    intercept_addresses: [tiny-pve.heimelska.co.uk]
+    port: 443
+    host_address: 10.151.14.4
   # Ziti Admin Console. Not #home-services: the home routers can't reach the VPS loopback.
   # There is no public DNS record for the name; the tunneler resolves it. Signing in to the
   # console is Entra too, and only openziti_admins (Ansible group vars) can administer. Port
