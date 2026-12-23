@@ -189,6 +189,7 @@ The identity is `azure-devops-pipeline` (`openziti_identities` in
 | `ssh`, `pipeline-ssh` | SSH to every inventory host. Ansible uses addresses, so `pipeline-ssh` intercepts `10.151.14.0/24` |
 | `k8s-nodes` | SSH and 6443 on the k3s VLANs |
 | `pve-*`, `pipeline-apis` | The Proxmox API (`virtual-machines`), by name or address |
+| `pipeline-tiny-pve` | The tiny cluster's Proxmox API: `Tiny-Proxmox-URL` is the BunkerWeb name `tiny-pve`, balanced across the nodes |
 | `rpi-hosts`, `pipeline-apis` | The AdGuard API on thanos and gamora (`prod_dns`) |
 
 It's a long-lived credential, like the Twingate service key it replaces: anyone holding the
@@ -656,7 +657,8 @@ blocks are): a record is one name, while a service is a set of names and ports w
 
 Intercept the real hostname rather than `*.ziti`, so TLS certificates and OIDC redirect
 URIs keep working. The BunkerWeb front names (`sonarr.heimelska.co.uk`, `tiny-pve`, ...) are
-deliberately not services: use the `<app>.<cluster>` names, which reach Traefik directly. The front
+deliberately not services: use the `<app>.<cluster>` names, which reach Traefik directly. The
+exception for the pipeline is `tiny-pve`, which only the pipeline can dial (`pipeline-tiny-pve`). The front
 names stop working remotely when Twingate is removed. While Twingate runs, a device with both clients conflicts on the same
 name: disconnect Twingate to test, or set `twingate.is_active: false` on the resource in
 `dns.yaml` to move it fully to Ziti.
