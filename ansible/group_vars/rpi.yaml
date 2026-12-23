@@ -10,6 +10,21 @@ rpi_swarm_node_roles:
   nebula: manager
   gamora: manager
 
+# Hosts that run AdGuard. Swarm keeps it off the others: an instance that was never set up doesn't
+# answer DNS, so it would fail the health check and roll every update back.
+rpi_network_adguard_hosts:
+  - thanos
+  - gamora
+
+# The Pis' own resolvers (roles/rpi-network/tasks/host_dns.yaml): this host's AdGuard first if it has
+# one, then the others, then the router, so a Pi can still resolve names (and pull images) while its
+# own AdGuard is down. glibc uses three at most.
+rpi_dns_fallback: 10.151.14.1
+rpi_dns_servers: >-
+  {{ ((rpi_network_adguard_hosts | select('equalto', inventory_hostname) | list)
+      + (rpi_network_adguard_hosts | reject('equalto', inventory_hostname) | list))
+     | map('extract', hostvars, 'ansible_host') | list + [rpi_dns_fallback] }}
+
 # Default stack names for docker stack deploy.
 rpi_network_stack_name: rpi_network
 rpi_monitoring_stack_name: rpi_monitoring

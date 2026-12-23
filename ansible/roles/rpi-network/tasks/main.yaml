@@ -24,9 +24,24 @@
 
 - name: Validate network swarm stack config
   command: docker stack config -c /opt/stacks/network.stack.yml
+  register: rpi_network_stack_config
   changed_when: false
   run_once: true
   delegate_to: "{{ rpi_swarm_primary_manager_resolved }}"
+
+# The services are updated stop-first, and AdGuard is the Pis' own DNS. With the images already on
+# every host, an update doesn't depend on DNS once it has stopped something. If one can't be pulled,
+# nothing is deployed.
+- name: Pull the stack's images before anything is stopped
+  command: docker pull --quiet {{ item }}
+  loop: "{{ (rpi_network_stack_config.stdout | default('services: {}', true) | from_yaml).services.values() | map(attribute='image') | unique | list }}"
+  register: rpi_network_pull
+  until: rpi_network_pull is succeeded
+  retries: 3
+  delay: 10
+  changed_when: false
+  any_errors_fatal: true
+  when: not ansible_check_mode
 
 - name: Deploy network swarm stack
   command: docker stack deploy -c /opt/stacks/network.stack.yml {{ rpi_network_stack_name | default('rpi_network') }}
@@ -34,3 +49,36 @@
   run_once: true
   delegate_to: "{{ rpi_swarm_primary_manager_resolved }}"
   when: not ansible_check_mode
+
+# `docker stack deploy` returns before the update has finished, so without this a host left without
+# AdGuard goes unnoticed. An update that hasn't been needed yet has no status.
+- name: Give Swarm time to start the update
+  ansible.builtin.pause:
+    seconds: 10
+  when: not ansible_check_mode
+
+- name: Wait for the AdGuard update to finish
+  command: >-
+    docker service inspect --format
+    '{{ "{{ if .UpdateStatus }}{{ .UpdateStatus.State }}{{ end }}" }}'
+    {{ rpi_network_stack_name | default('rpi_network') }}_adguard
+  register: rpi_network_adguard_update
+  until: rpi_network_adguard_update.stdout not in ['updating', 'rollback_started']
+  retries: 40
+  delay: 10
+  changed_when: false
+  failed_when: rpi_network_adguard_update.stdout not in ['', 'completed']
+  run_once: true
+  delegate_to: "{{ rpi_swarm_primary_manager_resolved }}"
+  when: not ansible_check_mode
+
+- name: Check AdGuard answers on each of its hosts
+  command: nslookup -timeout=2 {{ rpi_network_adguard_check_name | default('thanos.heimelska.co.uk') }} {{ ansible_host }}
+  register: rpi_network_adguard_dns
+  until: rpi_network_adguard_dns.rc == 0
+  retries: 12
+  delay: 5
+  changed_when: false
+  when:
+    - not ansible_check_mode
+    - inventory_hostname in rpi_network_adguard_hosts

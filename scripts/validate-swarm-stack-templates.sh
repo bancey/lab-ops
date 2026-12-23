@@ -25,7 +25,8 @@ render_plan = [
 					"access_token": "mock-access-token",
 				},
 			},
-			"rpi_network_adguard_replicas": 1,
+			"rpi_swarm_node_roles": {"thanos": "manager", "nebula": "manager", "gamora": "manager"},
+			"rpi_network_adguard_hosts": ["thanos", "gamora"],
 			"rpi_network_bunkerweb_replicas": 1,
 		},
 	),
@@ -66,6 +67,9 @@ for template_name, context in render_plan:
 		for port in service.get("ports", [])
 		if port.get("mode") == "host"
 	]
+	if context.get("rpi_network_adguard_hosts"):
+		constraints = parsed["services"]["adguard"]["deploy"]["placement"]["constraints"]
+		assert constraints == ["node.role == manager", "node.hostname != nebula"], constraints
 	if context.get("rpi_monitoring_gatus_hosts"):
 		gatus_8080 = sorted(name for name, port in published if port == 8080)
 		expected = sorted(
