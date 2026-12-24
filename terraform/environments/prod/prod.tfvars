@@ -103,6 +103,21 @@ virtual_machines = {
     disk_size           = 30
     image               = "noble-server-cloudimg-amd64.img"
   }
+  openziti-restore-test = {
+    node                = "thor"
+    vm_id               = 999
+    vm_description      = "OpenZiti controller restore test - remove after."
+    cpu_cores           = 2
+    memory              = 4096
+    ip_address          = "10.151.14.231"
+    gateway_ip_address  = "10.151.14.1"
+    network_bridge_name = "vmbr0"
+    startup_order       = 3
+    startup_delay       = 10
+    storage             = "local-lvm"
+    disk_size           = 30
+    image               = "noble-server-cloudimg-amd64.img"
+  }
 }
 
 containers = {
