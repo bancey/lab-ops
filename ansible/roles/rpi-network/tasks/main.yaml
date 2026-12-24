@@ -63,11 +63,11 @@
     '{{ "{{ if .UpdateStatus }}{{ .UpdateStatus.State }}{{ end }}" }}'
     {{ rpi_network_stack_name | default('rpi_network') }}_adguard
   register: rpi_network_adguard_update
-  until: rpi_network_adguard_update.stdout not in ['updating', 'rollback_started']
+  until: rpi_network_adguard_update.rc != 0 or rpi_network_adguard_update.stdout not in ['updating', 'rollback_started']
   retries: 40
   delay: 10
   changed_when: false
-  failed_when: rpi_network_adguard_update.stdout not in ['', 'completed']
+  failed_when: rpi_network_adguard_update.rc != 0 or rpi_network_adguard_update.stdout not in ['', 'completed']
   run_once: true
   delegate_to: "{{ rpi_swarm_primary_manager_resolved }}"
   when: not ansible_check_mode
