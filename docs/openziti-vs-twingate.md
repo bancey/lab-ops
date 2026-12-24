@@ -165,7 +165,7 @@ subnets. That's a one-off component change, not a reason to stay.
 | --- | --- | --- |
 | Control plane down | Twingate's SaaS; outside our control and rare | **vps01 is a single point of failure.** It runs the controller and the only public router. If it's down, there's no remote access, and new sessions can't authenticate even on the LAN, because the private routers' edge listeners still need the controller. |
 | One home node down | 2 swarm connectors + 1 on tiny | 2 private routers (`openziti` on loki, `nebula`); losing one was tested in Phase 1 |
-| Control-plane state lost | n/a | Nightly age-encrypted backup to `banceyprodstor/openziti-backups`. Restore runbook in [openziti.md](openziti.md#restore-untested-runbook-verify-before-relying-on-it) is **untested** |
+| Control-plane state lost | n/a | Nightly age-encrypted backup to `banceyprodstor/openziti-backups`. Restore runbook in [openziti.md](openziti.md#restore); not yet tested with a real backup |
 | IdP (Entra) down | Sign-in fails | Sign-in fails. With token enrollment, existing sessions may end when their token expires (untested, see [enrollment](#end-user-enrollment-and-login)). |
 | Vendor changes terms | Free plan could change or go | n/a (open source); NetFoundry stays an option |
 
