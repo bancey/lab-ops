@@ -1,6 +1,9 @@
 ---
-# Ubuntu 26.04 kernels from 7.0.0-42 crash .NET apps in containers (Sonarr, Radarr,
-# Prowlarr) with a general protection fault: https://bugs.launchpad.net/bugs/2174483
-# Pinned to the last good kernel until a fixed one ships, then change or empty this.
-# Renovate proposes 7.0.0-45 and later (renovate.json). See ansible/roles/prep.
+# On Ubuntu 26.04 kernels from 7.0.0-42, containerd's default AppArmor profile stops
+# processes in a container signalling each other, which crashes .NET apps (Sonarr, Radarr,
+# Prowlarr): https://bugs.launchpad.net/bugs/2174483
+# Fixed in containerd 2.3.8 (https://github.com/containerd/containerd/pull/14487), bundled
+# from k3s v1.37.4, so don't run these kernels with an older k3s. If the crashes return,
+# go back to 7.0.0-38, the last kernel without the problem.
+# Renovate proposes kernel bumps (renovate.json). See ansible/roles/prep.
 kernel_pin_version: "7.0.0-56"
