@@ -731,7 +731,9 @@ A nightly root cron job on the VPS (`/usr/local/bin/openziti-backup.sh`, 02:30,
 logs to `/var/log/openziti-backup.log`) does the following:
 - takes a consistent snapshot of the controller database through the running
   controller (`ziti agent controller snapshot-db`)
-- tars the snapshot with `config.yml` and `pki/`
+- tars the snapshot with `config.yml`, `pki/`, the listeners' Let's Encrypt certificates
+  (`public-tls/`, `console-tls/`) and the controller's systemd units that aren't in the package
+  (the certificate renewal timer, the port 443 drop-in)
 - encrypts the tarball with age, to the repo's SOPS recipient
 - uploads it with azcopy to `banceyprodstor/openziti-backups`
 
@@ -757,33 +759,172 @@ Test the job by hand:
 sudo /usr/local/bin/openziti-backup.sh && sudo ls -l /var/backups/openziti
 ```
 
-### Restore (untested runbook, verify before relying on it)
+### Restore
 
-Restoring the existing PKI means routers and enrolled clients keep trusting the
-controller, so nothing needs re-enrolling. The controller address
-(`ziti.heimelska.co.uk`) must stay the same.
+The commands were rehearsed against 2.0.9 with a scratch controller and router: identities and
+admin login came back, the router reconnected without re-enrolling, and later changes survived a
+restart. **Restoring a real backup is still to be tested:** do the
+[drill](#restore-drill-on-a-throwaway-vm) and record here how long it took.
 
-1. Provision and harden the replacement VPS (`vps-hardening.yaml`), and point
-   `ziti.heimelska.co.uk` at it.
-2. Decrypt the archive on a machine that has the age key, and copy it to the VPS:
+Restoring the existing PKI means routers and enrolled clients keep trusting the controller, so
+nothing needs re-enrolling. The controller address (`ziti.heimelska.co.uk`) must stay the same.
+Changes made after the backup are lost: anyone who joined since then has to join again.
+
+> Don't run the pipeline against a replacement VPS until step 5 below is done. With no `config.yml`
+> it bootstraps a **new** PKI, which no router or client trusts.
+
+These steps are the same for a drill and a real recovery. "The new machine" is the throwaway VM or
+the replacement VPS.
+
+1. **On your machine**, download and decrypt a backup. The name needs the date of the backup;
+   `list` shows them. `--auth-mode login` needs a Storage Blob Data role on the account (use
+   `--auth-mode key` otherwise).
+
    ```bash
+   umask 077
+   az storage blob list --account-name banceyprodstor -c openziti-backups --auth-mode login --query '[].name' -o tsv | tail -3
+   az storage blob download --account-name banceyprodstor -c openziti-backups --auth-mode login -n openziti-controller_<stamp>.tar.gz.age -f backup.age
    az keyvault secret download --vault-name bancey-vault --name Flux-Age-Key --file key.txt
-   age -d -i key.txt openziti-controller_<stamp>.tar.gz.age > restore.tar.gz && rm key.txt
+   age -d -i key.txt backup.age > restore.tar.gz; shred -u key.txt
+   tar tzf restore.tar.gz | grep -v '^pki/.'
    ```
-3. On the VPS, install the packages but don't bootstrap:
+
+   The list must include `ctrl.db`, `public-tls/`, `console-tls/` and three files under
+   `etc/systemd/system/`. Backups from before those were added don't have them, so run
+   `openziti-backup.sh` on the VPS for a fresh one. (With only an old backup, delete the
+   `client-public` and `console` listeners from `config.yml` to start the controller; the
+   pipeline adds them back. The renewal timer then has to be recreated by hand.)
+
+   Copy it over with the script that step 4 needs, from the root of this repo:
+
    ```bash
-   sudo apt install openziti-controller openziti-router
+   scp restore.tar.gz scripts/openziti-reset-raft-index.py ubuntu@<new machine>: && shred -u restore.tar.gz
    ```
-   Then unpack the archive into `/var/lib/ziti-controller` (`config.yml`, `pki/`,
-   `ctrl.db`) and `chown -R ziti-controller:ziti-controller` it.
-4. Start the controller, then initialise its raft cluster from the snapshot:
+
+2. **On the new machine**, install the version the backup came from (`openziti_version` in
+   `ansible/roles/openziti/defaults/main.yaml`). A newer one makes the pipeline fail later as a
+   downgrade. Don't run `bootstrap.bash`.
+
    ```bash
-   sudo systemctl start ziti-controller
-   sudo ziti agent cluster init-from-db --pid "$(systemctl show -p MainPID --value ziti-controller)" /var/lib/ziti-controller/ctrl.db
+   V=2.0.9
+   sudo curl -fsSL https://get.openziti.io/tun/package-repos.gpg -o /etc/apt/keyrings/openziti.asc
+   echo "deb [signed-by=/etc/apt/keyrings/openziti.asc] https://packages.openziti.org/zitipax-openziti-deb-stable debian main" | sudo tee /etc/apt/sources.list.d/openziti-restore.list
+   sudo apt update && sudo apt install -y jq openziti=$V openziti-controller=$V openziti-console
    ```
-5. Run the pipeline. Controller bootstrap is skipped because `config.yml` exists.
-   The VPS router has no identity locally, so the playbook re-enrolls it.
-   `nebula` and `openziti` reconnect on their own.
+
+3. Unpack the archive. The systemd files go to `/etc`, the rest to the controller's directory, which
+   the package doesn't create (systemd does, at first start):
+
+   ```bash
+   sudo install -d -m 0700 -o ziti-controller -g ziti-controller /var/lib/ziti-controller
+   sudo tar xzf restore.tar.gz -C /var/lib/ziti-controller --exclude 'etc/*'
+   sudo tar xzf restore.tar.gz -C / etc
+   sudo chown -R ziti-controller:ziti-controller /var/lib/ziti-controller
+   shred -u restore.tar.gz
+   ```
+
+4. Reset the raft index in the snapshot. **Don't skip this.** The snapshot remembers how far the old
+   cluster's log had got, and the new cluster's log starts again from 1. Until it catches up, the
+   controller reports every change as successful and silently drops it.
+
+   ```bash
+   sudo python3 openziti-reset-raft-index.py /var/lib/ziti-controller/ctrl.db
+   ```
+
+5. Start the controller and load the snapshot. The controller exits about five seconds after the
+   restore, and systemd starts it again:
+
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now ziti-controller && sleep 5
+   sudo ziti agent cluster restore-from-db --timeout 60s --pid "$(systemctl show -p MainPID --value ziti-controller)" /var/lib/ziti-controller/ctrl.db
+   sleep 20; systemctl is-active ziti-controller
+   sudo systemctl enable --now ziti-controller-cert-renewal.timer
+   ```
+
+6. Check it. Log in as the default admin (`OpenZiti-Admin-Username` and `OpenZiti-Admin-Password`
+   in Key Vault), then check that a change survives a restart, which is what step 4 is for:
+
+   ```bash
+   sudo ziti edge login localhost:1280 --ca /var/lib/ziti-controller/pki/root/certs/root.cert -u <admin-username>
+   for t in identities edge-routers services service-policies; do echo "$t $(sudo ziti edge list $t 'limit none' -j | jq '.data | length')"; done
+   sudo ziti edge create identity restore-check --jwt-output-file /root/restore-check.jwt
+   sudo systemctl restart ziti-controller && sleep 10
+   sudo ziti edge list identities 'name="restore-check"'
+   sudo ziti edge enroll --jwt /root/restore-check.jwt --out /root/restore-check.json
+   sudo ziti edge delete identity restore-check
+   sudo rm -f /root/restore-check.* /var/lib/ziti-controller/ctrl.db /var/lib/ziti-controller/ctrl.db.orig
+   ```
+
+   The counts should match the live controller (in a drill, run the same loop on vps01).
+   `restore-check` must still be listed after the restart, and enrolling it shows the restored CA
+   can still issue certificates.
+
+#### Restore drill on a throwaway VM
+
+This doesn't need another VPS, or any downtime. The live controller keeps running, and nothing
+connects to the copy, because routers and clients look up `ziti.heimelska.co.uk` in DNS and that
+still points at vps01. Two rules keep it that way: **don't change DNS**, and **don't add the VM to
+the inventory or run the pipeline against it**.
+
+Use a VM rather than an LXC container: it behaves like the VPS (systemd, its own kernel).
+
+1. Run `sudo /usr/local/bin/openziti-backup.sh` on vps01 for a fresh backup, and note the time. The
+   pipeline must have deployed the version of that script that includes `etc/systemd/system/`.
+2. In Proxmox, create a VM on one of the tiny nodes from the same Ubuntu release as vps01
+   (`lsb_release -r`): 2 cores, 2 GB RAM, 10 GB disk, on the 10.151.14.0/24 network. Create it by
+   hand, so it never enters Terraform or the inventory.
+3. On the VM, make the controller's names point at the VM itself, before anything else:
+
+   ```bash
+   echo "127.0.0.1 ziti.heimelska.co.uk join.ziti.heimelska.co.uk console.ziti.heimelska.co.uk" | sudo tee -a /etc/hosts
+   getent hosts ziti.heimelska.co.uk   # must print 127.0.0.1
+   ```
+
+4. Follow steps 1 to 6 above. All routers show as offline in `sudo ziti edge list edge-routers`.
+   That's expected, and shows the copy is isolated.
+5. Check that a home router would trust the restored controller. This only opens a TLS connection
+   from `nebula` to the VM, and doesn't touch the running router:
+
+   ```bash
+   CA=$(sudo awk '/^ *ca:/{gsub(/"/,"",$2); print $2}' /var/lib/ziti-router/config.yml)
+   sudo openssl s_client -connect <vm-ip>:1280 -servername ziti.heimelska.co.uk -verify_hostname ziti.heimelska.co.uk -verify_return_error -CAfile "$CA" </dev/null 2>&1 | grep Verif
+   ```
+
+   It should print `Verification: OK`.
+6. Note how long it took, then **destroy the VM and its disk**. It holds the live network's CA
+   private keys and a working admin login.
+
+The drill doesn't cover the DNS change, the OVH firewall or the VPS router's re-enrollment, which
+only happen in a real recovery.
+
+#### Replacing a lost VPS
+
+Until this is finished, nothing at home is reachable over Ziti, for you or for the pipeline.
+
+1. Order the VPS with the same Ubuntu release. Give the pipeline's SSH key access as `ubuntu`, and
+   add the [OVH edge firewall](#ovh-edge-firewall) rules.
+2. Make the controller's name point at the new VPS itself for now. DNS still has the lost one, and
+   step 6's enrollment connects to that name:
+
+   ```bash
+   echo "127.0.0.1 ziti.heimelska.co.uk # restore" | sudo tee -a /etc/hosts
+   ```
+
+   Then follow steps 1 to 6 above, and remove the line again:
+
+   ```bash
+   sudo sed -i '/# restore$/d' /etc/hosts
+   ```
+3. Point `ziti`, `join.ziti` and `vps01` (`.heimelska.co.uk`) at the new VPS **by hand in
+   Cloudflare**. The pipeline can't do it: `prod_dns` needs the overlay to reach AdGuard. `nebula`
+   and `openziti` reconnect on their own once DNS has updated.
+4. In a PR, replace the old OVH hostname in `prod.tfvars` (three records) and `infra-pipeline.yaml`
+   (`ovh-firewall-rule.sh`, twice).
+5. Remove `/etc/apt/sources.list.d/openziti-restore.list` and run the pipeline. It hardens the VPS,
+   skips the controller bootstrap because `config.yml` exists, re-enrolls the VPS's router, and
+   sets up the certificates' renewal and the nightly backup again. Terraform reapplies the services
+   and policies.
 
 ## Teardown
 
@@ -818,7 +959,7 @@ from the `openziti_*` inventory groups, the DNS entries (`ziti.heimelska.co.uk` 
 - **Cutover** ([#1611](https://github.com/bancey/lab-ops/issues/1611)). Done: the services, the
   pipeline's [access](#pipeline-access), and `hass.heimelska.co.uk` as a Ziti service. Left, in
   order:
-  1. Restore the controller from a backup onto a new VPS ([Restore](#restore-untested-runbook-verify-before-relying-on-it)),
+  1. Restore a real backup onto a throwaway VM ([drill](#restore-drill-on-a-throwaway-vm)),
      because once Twingate is gone a lost VPS also cuts the pipeline off from home.
   2. Check the Android Home Assistant app works through Ziti Mobile Edge, including notifications
      and location updates in the background.

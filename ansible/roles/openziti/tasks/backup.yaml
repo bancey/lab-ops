@@ -1,6 +1,7 @@
 ---
 # Nightly controller backup: a consistent DB snapshot taken by the running controller,
-# plus config.yml and the PKI, as one age-encrypted tarball uploaded to Azure Blob
+# plus config.yml, the PKI and what the restored controller needs to start (its Let's Encrypt
+# certificates and systemd units), as one age-encrypted tarball uploaded to Azure Blob
 # Storage. Same azcopy + SAS token approach as the PostgreSQL/MariaDB backups.
 
 - name: Check backup settings
@@ -65,7 +66,20 @@
       PID=$(systemctl show -p MainPID --value ziti-controller)
       ziti agent controller snapshot-db --pid "${PID}" "${WORK}/ctrl.db"
 
-      tar -czf - -C "${ZITI_HOME}" config.yml pki -C "${WORK}" ctrl.db \
+      # config.yml refers to these certificates, and the controller won't start without them
+      TLS=()
+      for DIR in {{ openziti_public_api_cert_dir | basename }} {{ openziti_console_cert_dir | basename }}; do
+        if [ -d "${ZITI_HOME}/${DIR}" ]; then TLS+=("${DIR}"); fi
+      done
+      # Only bootstrap.bash writes the renewal units (the PKI's leaf certificates last a year), and
+      # it doesn't run on a restored controller. The drop-in lets it bind port 443.
+      UNITS=()
+      for UNIT in ziti-controller-cert-renewal.service ziti-controller-cert-renewal.timer \
+        ziti-controller.service.d/bind-privileged-ports.conf; do
+        if [ -e "/etc/systemd/system/${UNIT}" ]; then UNITS+=(-C / "etc/systemd/system/${UNIT}"); fi
+      done
+
+      tar -czf - -C "${ZITI_HOME}" config.yml pki "${TLS[@]}" -C "${WORK}" ctrl.db "${UNITS[@]}" \
         | age -r "{{ openziti_backup_age_recipient }}" > "${ARCHIVE}"
       chmod 600 "${ARCHIVE}"
 

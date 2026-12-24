@@ -14,7 +14,7 @@ playbook's play order:
 | `install` | all | OpenZiti apt repo + `openziti` and `openziti_packages` |
 | `router_state` | routers | Records `openziti_router_enrolled` and the `openziti_router` settings as facts |
 | `controller` | controller | Non-interactive `bootstrap.bash` (once), public join listener (`public_api`), loopback admin console listener (`console`), starts the service, logs the CLI in |
-| `backup` | controller | Nightly age-encrypted DB snapshot + PKI + config to Azure Blob (when `openziti_backup_enabled`) |
+| `backup` | controller | Nightly age-encrypted DB snapshot, PKI, config, certificates and units to Azure Blob (when `openziti_backup_enabled`) |
 | `enroll` | controller | Creates/re-enrolls edge routers for unenrolled routers → `openziti_enrollment_tokens`; enables tunneling on routers switched to a hosting mode |
 | `router` | routers | Non-interactive `bootstrap.bash` with the issued token (once), adds the tunnel listener if the mode changed later, starts the service |
 | `objects` | controller | Tags router identities; reconciles ext-jwt-signers, auth policies and administrator identities; deletes removed signers and auth policies; creates JWT identities |
