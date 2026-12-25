@@ -5,6 +5,8 @@ all:
   hosts:
     openziti:
       ansible_host: 10.151.14.230
+    openziti-restore-test:
+      ansible_host: 10.151.14.231
     haproxy0:
       ansible_host: 10.151.16.201
       ansible_user: root
