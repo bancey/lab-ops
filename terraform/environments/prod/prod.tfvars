@@ -116,7 +116,7 @@ virtual_machines = {
     startup_delay       = 10
     storage             = "local-lvm"
     disk_size           = 30
-    image               = "noble-server-cloudimg-amd64.img"
+    image               = "resolute-server-cloudimg-amd64.img"
   }
 }
 
