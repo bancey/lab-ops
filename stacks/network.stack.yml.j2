@@ -19,13 +19,25 @@ services:
         published: 8000
         protocol: tcp
         mode: host
+    # AdGuard's container starts well before it answers DNS (15 seconds on thanos). Swarm waits for
+    # this to pass before it updates the next node, so one of the two always serves.
+    healthcheck:
+      test: ["CMD", "nc", "-z", "-w", "2", "127.0.0.1", "53"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
     deploy:
       mode: global
       update_config:
         order: stop-first
+        parallelism: 1
+        delay: 15s
         failure_action: rollback
       rollback_config:
         order: stop-first
+        parallelism: 1
+        delay: 15s
       restart_policy:
         condition: any
         delay: 5s
@@ -33,6 +45,9 @@ services:
       placement:
         constraints:
           - node.role == manager
+{% for host in rpi_swarm_node_roles if host not in rpi_network_adguard_hosts %}
+          - node.hostname != {{ host }}
+{% endfor %}
 
 {% for connector_name, connector in twingate.items() %}
 {% if connector_name != 'network' %}

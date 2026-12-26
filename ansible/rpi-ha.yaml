@@ -27,6 +27,12 @@
         priority: 90
     rpi_swarm_desired_role: "{{ (rpi_swarm_node_roles | default({})).get(inventory_hostname, 'worker') }}"
     rpi_swarm_manager_addr: "{{ hostvars[rpi_swarm_primary_manager_resolved].ansible_host | default(rpi_swarm_primary_manager_resolved) }}"
+  # Before the roles, which need DNS to install packages
+  pre_tasks:
+  - name: Configure the host's DNS servers
+    ansible.builtin.include_role:
+      name: rpi-network
+      tasks_from: host_dns
   roles:
   - role: prep
     install_pkgs: [ "apt-transport-https", "ca-certificates", "curl", "python3-pip", "virtualenv", "python3-setuptools", "python3-docker" ]
