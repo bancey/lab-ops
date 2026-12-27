@@ -83,7 +83,11 @@
           options: {}
         - binding: edge-oidc
           options: {}
-    web: "{{ (config.web | rejectattr('name', 'equalto', 'client-public') | list) + [listener] }}"
+    # Keep console last, as console.yaml does, or every run reorders the list and restarts the controller
+    web: >-
+      {{ (config.web | rejectattr('name', 'in', ['client-public', 'console']) | list)
+         + [listener]
+         + (config.web | selectattr('name', 'equalto', 'console') | list) }}
   register: openziti_public_api_config
   when: openziti_config_file.stat.exists
 
