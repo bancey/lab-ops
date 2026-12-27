@@ -48,7 +48,7 @@ spec:
           main:
             image:
               repository: ghcr.io/homeassistant-ai/ha-mcp
-              tag: 9.5.0
+              tag: 10.0.0
             command:
               - ha-mcp-web
             env:
