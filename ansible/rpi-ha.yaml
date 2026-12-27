@@ -35,7 +35,7 @@
       tasks_from: host_dns
   roles:
   - role: prep
-    install_pkgs: [ "apt-transport-https", "ca-certificates", "curl", "python3-pip", "virtualenv", "python3-setuptools", "python3-docker" ]
+    install_pkgs: [ "apt-transport-https", "bind9-dnsutils", "ca-certificates", "curl", "python3-pip", "virtualenv", "python3-setuptools", "python3-docker" ]
     disable_multipath: false
   - role: install-docker
   tasks:
