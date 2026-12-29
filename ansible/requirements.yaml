@@ -1,15 +1,36 @@
 ---
+# Installed straight from GitHub, not Ansible Galaxy, so a Galaxy outage or compromise can't break
+# or reach our builds. Each version is a commit SHA (tags can be moved) and the trailing comment is
+# the tag it belongs to: Renovate updates both, so keep the "<sha>  # <tag>" format.
+#
+# ansible-galaxy looks up any dependency that isn't listed here on Galaxy. When adding or updating a
+# collection, check `dependencies` in its galaxy.yml and list those here too.
 collections:
-  - name: kubernetes.core
-    version: 7.0.0
-  - name: ansible.utils
-    version: 6.1.1
-  - name: ansible.posix
-    version: 2.2.2
-  - name: community.general
-    version: 14.1.0
-  - name: community.mysql
-    version: 5.0.2
+  - name: https://github.com/ansible-collections/kubernetes.core.git
+    type: git
+    version: a58580960110c95154d925dda47f7bfa1ac4aea5  # 7.0.0
+  - name: https://github.com/ansible-collections/ansible.utils.git
+    type: git
+    version: 1f3e1bdfe2ba8904d397222dd6f90911d6f2402b  # v6.1.1
+  - name: https://github.com/ansible-collections/ansible.posix.git
+    type: git
+    version: e98d9a0756458be1ac710988498000973889075c  # 2.2.2
+  - name: https://github.com/ansible-collections/community.general.git
+    type: git
+    version: cc761228a823927e5e9e85a6d8b0683aa0269ddd  # 14.1.0
+  # Dependency of community.general
+  - name: https://github.com/ansible-collections/community.library_inventory_filtering.git
+    type: git
+    version: 5f70dd8678885157cb186e8b64382a30cab3e12f  # 1.1.5
+  - name: https://github.com/ansible-collections/community.mysql.git
+    type: git
+    version: 4cf7a3176fbd07be43459f1366e8066381df6d97  # 5.0.2
+  # Dependency of community.mysql
+  - name: https://github.com/ansible-collections/ansible.mysql.git
+    type: git
+    version: 86da141ecf82354a36515c82b624c2ab37a691b4  # 5.2.1
 roles:
   - name: xanmanning.k3s
-    version: v3.6.4
+    src: https://github.com/PyratLabs/ansible-role-k3s.git
+    scm: git
+    version: 9fb0cd4ea9f6e57c9843b5f717a5ea64a3997c97  # v3.6.4

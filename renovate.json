@@ -39,6 +39,17 @@
   "customManagers": [
     {
       "customType": "regex",
+      "description": "Ansible collections and roles installed from GitHub, pinned to the commit SHA of the tag in the trailing comment",
+      "managerFilePatterns": [
+        "/^ansible/requirements\\.yaml$/"
+      ],
+      "matchStrings": [
+        "https://github\\.com/(?<depName>[^\\s/]+/[^\\s/]+)\\.git\\s+(?:type|scm): git\\s+version: (?<currentDigest>[a-f0-9]{40})\\s+# (?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "github-tags"
+    },
+    {
+      "customType": "regex",
       "managerFilePatterns": [
         "/^ansible/k3s.yaml$/"
       ],
@@ -141,6 +152,13 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "ansible/requirements.yaml is handled by the regex manager above, which keeps the SHA and its tag comment in step",
+      "matchManagers": [
+        "ansible-galaxy"
+      ],
+      "enabled": false
+    },
     {
       "description": "BunkerWeb scheduler, UI and instances must run the same version",
       "matchPackageNames": [

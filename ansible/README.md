@@ -321,15 +321,18 @@ that connection, it only handles Key Vault and SSH key setup.
 ### Playbook Conventions
 - All playbooks use `become: true` and `become_user: root` for privilege escalation
 - `gather_facts: true` used by default for system information gathering
-- External roles (like `xanmanning.k3s`) pinned to specific versions in `requirements.yaml`
+- External roles (like `xanmanning.k3s`) pinned to a commit SHA in `requirements.yaml`
 
 ## Troubleshooting
 
-### Ansible Galaxy Dependencies
-Installation of collections requires internet access:
+### Ansible Collections and Roles
+Collections and roles are cloned from GitHub at pinned commit SHAs, not downloaded from Ansible Galaxy:
 ```bash
-ansible-galaxy collection install -r ansible/requirements.yaml
+ansible-galaxy install -r ansible/requirements.yaml
 ```
+If this still contacts galaxy.ansible.com, a collection has a dependency that isn't listed in
+`requirements.yaml`: add it there, pinned the same way.
+
 If this fails in restricted environments, install requirements manually or skip (known limitation).
 
 ### Syntax Validation
