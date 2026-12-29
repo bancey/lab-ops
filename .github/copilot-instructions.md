@@ -49,7 +49,7 @@ task --list
 All validation commands must pass before committing changes.
 
 ### Install Ansible Dependencies (Optional)
-Ansible Galaxy requires internet connectivity to galaxy.ansible.com which may not be available in all environments.
+Collections and roles are cloned from GitHub at pinned commit SHAs (not from Ansible Galaxy), which needs internet connectivity to github.com.
 
 ```bash
 ansible-galaxy collection install -r ansible/requirements.yaml

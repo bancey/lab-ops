@@ -5,7 +5,7 @@
   ],
   "kubernetes": {
     "managerFilePatterns": [
-      "/^kubernetes/.*\.yaml$/"
+      "/^kubernetes/.*\\.yaml$/"
     ],
     "ignorePaths": [
       "**/flux-system/**"
@@ -13,12 +13,12 @@
   },
   "flux": {
     "managerFilePatterns": [
-      "/^kubernetes/.*\.yaml$/"
+      "/^kubernetes/.*\\.yaml$/"
     ]
   },
   "helm-values": {
     "managerFilePatterns": [
-      "/^kubernetes/.*\.yaml$/"
+      "/^kubernetes/.*\\.yaml$/"
     ],
     "ignorePaths": [
       "**/gotk-components.yaml"
@@ -32,11 +32,22 @@
   },
   "docker-compose": {
     "managerFilePatterns": [
-      "/(^|/)(?:docker-)?compose[^/]*\.ya?ml$/",
-      "/(^|/).*(?:docker-)?compose[^/]*\.ya?ml.j2$/"
+      "/(^|/)(?:docker-)?compose[^/]*\\.ya?ml$/",
+      "/(^|/).*(?:docker-)?compose[^/]*\\.ya?ml.j2$/"
     ]
   },
   "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Ansible collections and roles installed from GitHub, pinned to the commit SHA of the tag in the trailing comment",
+      "managerFilePatterns": [
+        "/^ansible/requirements\\.yaml$/"
+      ],
+      "matchStrings": [
+        "https://github\\.com/(?<depName>[^\\s/]+/[^\\s/]+)\\.git\\s+(?:type|scm): git\\s+version: (?<currentDigest>[a-f0-9]{40})\\s+# (?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "github-tags"
+    },
     {
       "customType": "regex",
       "managerFilePatterns": [
@@ -141,6 +152,13 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "ansible/requirements.yaml is handled by the regex manager above, which keeps the SHA and its tag comment in step",
+      "matchManagers": [
+        "ansible-galaxy"
+      ],
+      "enabled": false
+    },
     {
       "description": "BunkerWeb scheduler, UI and instances must run the same version",
       "matchPackageNames": [
