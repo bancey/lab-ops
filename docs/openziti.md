@@ -776,8 +776,8 @@ sudo /usr/local/bin/openziti-backup.sh && sudo ls -l /var/backups/openziti
 
 The commands were rehearsed against 2.0.9 with a scratch controller and router: identities and
 admin login came back, the router reconnected without re-enrolling, and later changes survived a
-restart. **Restoring a real backup is still to be tested:** do the
-[drill](#restore-drill-on-a-throwaway-vm) and record here how long it took.
+restart. A real backup was restored in a [drill](#restore-drill-on-a-throwaway-vm) on a Proxmox VM
+on 28 December 2026. It took about 10 minutes, and the counts matched the live controller.
 
 Restoring the existing PKI means routers and enrolled clients keep trusting the controller, so
 nothing needs re-enrolling. The controller address (`ziti.heimelska.co.uk`) must stay the same.
@@ -970,13 +970,11 @@ from the `openziti_*` inventory groups, the DNS entries (`ziti.heimelska.co.uk` 
 ## Next phases
 
 - **Cutover** ([#1611](https://github.com/bancey/lab-ops/issues/1611)). Done: the services, the
-  pipeline's [access](#pipeline-access), and `hass.heimelska.co.uk` as a Ziti service. Left, in
-  order:
-  1. Restore a real backup onto a throwaway VM ([drill](#restore-drill-on-a-throwaway-vm)),
-     because once Twingate is gone a lost VPS also cuts the pipeline off from home.
-  2. Check the Android Home Assistant app works through Ziti Mobile Edge, including notifications
-     and location updates in the background.
-  3. Remove the `twingate` component and stage, the `twingate:` blocks in `dns.yaml`, the
+  pipeline's [access](#pipeline-access), `hass.heimelska.co.uk` as a Ziti service, and a restore
+  [drill](#restore-drill-on-a-throwaway-vm). Left, in order:
+  1. Check the Android Home Assistant app's background location updates through Ziti Mobile Edge.
+     The app itself and its notifications work.
+  2. Remove the `twingate` component and stage, the `twingate:` blocks in `dns.yaml`, the
      connectors (network stack, `rpi-ha.yaml`), the k8s release, the pipeline's `tunnel`
      parameter and the `Twingate-*` secrets. Remove the public `hass.heimelska.co.uk` record and
      close the home router's 443 port-forward, so Home Assistant is only reachable over Ziti.

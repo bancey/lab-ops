@@ -4,6 +4,7 @@ on: # yamllint disable-line rule:truthy
     branches:
       - main
     paths:
+      - ansible/requirements.yaml
       - ansible/rpi-ha.yaml
       - ansible/roles/rpi-network/**
       - ansible/roles/rpi-monitoring/**
