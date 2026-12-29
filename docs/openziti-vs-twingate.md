@@ -66,7 +66,7 @@ firewall or backup to look after.
 - The Entra ext-jwt-signer and auth policy (Ansible, since the Terraform provider lacks the enrollment
   fields), and the network model (Terraform).
 - A group attribute sync script and a pipeline that runs it every 15 minutes, because the controller
-  only applies the groups claim at enrollment.
+  only applies the groups claim at auto-enrollment.
 - A nightly encrypted backup.
 
 It works, and once built it's mostly hands-off. But there are three tools (Ansible, Terraform, the sync
@@ -91,8 +91,7 @@ Dial policies on role attributes. Here:
 - A service carries `#home-services`, which binds it to the home routers, and one access tier.
 - Each tier's Dial policy names Entra groups in `openziti.yaml`, which the component resolves to the
   `#<object-id>` attributes that identities carry.
-- The groups claim sets attributes at enrollment, and the sync script corrects them every 15 minutes
-  after that. **Removing a user from a group takes up to 15 minutes to revoke access.**
+- The sync script sets the group attributes from Entra every 15 minutes. **Removing a user from a group takes up to 15 minutes to revoke access.**
 - `ziti edge policy-advisor` explains why an identity can or can't dial a service. Twingate has
   nothing equivalent in the CLI.
 
@@ -109,16 +108,17 @@ hand in Twingate.
 polished on every platform. Being logged in to the client and being connected are the same thing.
 
 **OpenZiti:** install Ziti Desktop Edge or Ziti Mobile Edge, add an identity by URL
-(`https://join.ziti.heimelska.co.uk`), choose the `entra` provider and sign in with Microsoft. Token
-enrollment means nothing long-lived stays on the device, and revoking access in Entra applies at the
-next connection ([why](openziti.md#token-enrollment-not-certificates)).
+(`https://join.ziti.heimelska.co.uk`), choose the `entra` provider and sign in with Microsoft. An
+administrator creates each person's identity first ([steps](openziti.md#adding-a-user)). Token
+sign-in means nothing long-lived stays on the device, and revoking access in Entra applies at the
+next connection ([why](openziti.md#token-sign-in-not-certificates)).
 
 What's been tested:
 
 | Client | Result |
 | --- | --- |
 | Ziti Desktop Edge, macOS | Works fine. |
-| Ziti Mobile Edge, Android | Usable. Enrollment sometimes fails. That may be down to deleting and re-enrolling the profile repeatedly during testing, so it isn't yet known to be a client bug. Also produces harmless `tls: bad record MAC` errors on `:443` before each sign-in. |
+| Ziti Mobile Edge, Android | Usable. From 0.27.1, joining failed for users who already had an identity, so token enrollment is now off. Also produces harmless `tls: bad record MAC` errors on `:443` before each sign-in. |
 | Ziti Desktop Edge, Windows | Not tested. Needs 2.5.2 or later for external providers. |
 | iOS | Not tested. |
 
@@ -166,7 +166,7 @@ subnets. That's a one-off component change, not a reason to stay.
 | Control plane down | Twingate's SaaS; outside our control and rare | **vps01 is a single point of failure.** It runs the controller and the only public router. If it's down, there's no remote access, and new sessions can't authenticate even on the LAN, because the private routers' edge listeners still need the controller. |
 | One home node down | 2 swarm connectors + 1 on tiny | 2 private routers (`openziti` on loki, `nebula`); losing one was tested in Phase 1 |
 | Control-plane state lost | n/a | Nightly age-encrypted backup to `banceyprodstor/openziti-backups`. Restore runbook in [openziti.md](openziti.md#restore); not yet tested with a real backup |
-| IdP (Entra) down | Sign-in fails | Sign-in fails. With token enrollment, existing sessions may end when their token expires (untested, see [enrollment](#end-user-enrollment-and-login)). |
+| IdP (Entra) down | Sign-in fails | Sign-in fails. With token sign-in, existing sessions may end when their token expires (untested, see [enrollment](#end-user-enrollment-and-login)). |
 | Vendor changes terms | Free plan could change or go | n/a (open source); NetFoundry stays an option |
 
 Observed so far:

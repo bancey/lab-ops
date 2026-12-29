@@ -5,7 +5,7 @@ usage() {
   cat <<'USAGE'
 Usage: scripts/sync-ziti-identity-attributes.sh [--dry-run]
 
-Makes the Entra group role attributes of every OIDC-enrolled OpenZiti identity match the user's
+Makes the Entra group role attributes of every Entra user's OpenZiti identity match the user's
 current membership of the lab-* security groups.
 
 The ext-jwt-signer only applies its /groups claim when an identity is first enrolled, so without
