@@ -28,7 +28,7 @@ spec:
           unpoller:
             image:
               repository: ghcr.io/unpoller/unpoller
-              tag: v5.15.0
+              tag: v5.15.1
           alloy:
             image:
               repository: grafana/alloy
