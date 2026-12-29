@@ -217,7 +217,7 @@
 
     # Listed users who haven't enrolled yet can't be made admin; say so but carry on
     jq -r --argjson want "$wanted" '[.data[].externalId] as $have | $want[] | select(IN($have[]) | not)' <<<"$identities" \
-      | while read -r oid; do echo "no identity has external ID $oid yet; sign in with a tunneler first" >&2; done
+      | while read -r oid; do echo "no identity has external ID $oid yet; create it first (docs/openziti.md, Adding a user)" >&2; done
 
     jq -c --argjson want "$wanted" --arg attr "$attr" '.data[]
         | select((.externalId // "") != "")

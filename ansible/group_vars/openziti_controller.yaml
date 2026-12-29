@@ -54,7 +54,8 @@ openziti_ext_jwt_signers:
     # Immutable and unique per user, unlike email/preferred_username
     claims_property: oid
     enroll_to_cert: false
-    enroll_to_token: true
+    # Off, or Ziti Mobile Edge can't sign in on a user's second device (docs/openziti.md, "Adding a user")
+    enroll_to_token: false
     enroll_name_claims_selector: /preferred_username
     # The groups claim carries Entra group object IDs, which become role attributes that the
     # Dial policies in terraform/environments/prod/openziti.yaml select (docs/openziti.md)

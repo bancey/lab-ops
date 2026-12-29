@@ -113,9 +113,9 @@ changes. Terraform plans normally.
 ### Role-attribute model
 
 Access follows the Entra groups from `terraform/environments/prod/entra.yaml`. The
-signer has `enroll_attr_claims_selector: /groups`, so an identity auto-enrolled by Entra
-gets the user's **group object IDs** as role attributes (the `groups` claim carries IDs,
-not names). The Terraform component resolves group names to IDs with the `azuread`
+[group attribute sync](#group-attribute-sync) gives each Entra user's identity their **group
+object IDs** as role attributes. The signer's `enroll_attr_claims_selector: /groups` would do the
+same at auto-enrollment, which is off. The Terraform component resolves group names to IDs with the `azuread`
 provider, so `openziti.yaml` says `entra_groups: [lab-admins]` and the policy ends up
 selecting `#<object-id>`. There is no ID map to maintain.
 
@@ -138,7 +138,7 @@ must start with `lab-`.
 | `#ziti-console` | the `ziti-console` service | Bind policy |
 | `#ziti-admin` | the `ziti-console` service | Dial policy `admins-dial-ziti-admin` (`#ziti-admins`) |
 | `#ziti-admins` | `openziti_admins` identities (set by Ansible, not from a group) | Dial policy `admins-dial-ziti-admin` |
-| `#<group object ID>` | auto-enrolled identities | the Dial policies above |
+| `#<group object ID>` | Entra users' identities (group attribute sync) | the Dial policies above |
 
 The web tiers follow the forwardAuth chains in `docs/sso-operations.md`, which allow one
 group each, so `lab-admins` doesn't get the other tiers. The Kubernetes apps are grouped
@@ -266,12 +266,14 @@ The pieces:
   matches identities on the `oid` claim (`claimsProperty: oid`, external IDs).
 - **auth-policy `entra`**: allows primary ext-JWT from that signer only. Certificate
   and password auth are off.
-- **Auto-enrollment**: the signer has `enrollToTokenEnabled` (not `enrollToCertEnabled`).
-  The first sign-in creates an identity named from the `preferred_username` claim, with
-  external ID = the user's `oid` and auth policy `entra`. Nothing per user is kept in
-  the repo.
+- **No auto-enrollment**: `enrollToTokenEnabled` and `enrollToCertEnabled` are both off, so an
+  administrator creates each identity ([Adding a user](#adding-a-user)), with external ID = the
+  user's `oid` and auth policy `entra`. Nothing per user is kept in the repo. Token enrollment was
+  on until December 2026. It was turned off because Ziti Mobile Edge 0.27.1 and later always tries
+  to create an identity when the signer allows it, and fails with `already has a matching identity`
+  on a user's second device.
 
-### Token enrollment, not certificates
+### Token sign-in, not certificates
 
 Every connection is a user session: the client signs in with Entra, and nothing
 long-lived is left on the device. This was chosen over certificate enrollment because:
@@ -282,8 +284,8 @@ long-lived is left on the device. This was chosen over certificate enrollment be
 - **Lost or stolen devices** hold no Ziti credential. They hold whatever Entra
   sign-in state the browser or app keeps, so a stolen *unlocked* device may still
   re-authenticate silently. Entra session lifetimes and the device lock limit that.
-- **One identity per user.** Enrollment rejects a second identity with the same
-  external ID (`duplicate identity found for external id`). With token auth, every
+- **One identity per user.** The controller rejects a second identity with the same
+  external ID. With token auth, every
   device just signs in as that one identity.
 - **Mobile.** Ziti Mobile Edge never sent an enrollment request while the signer only
   allowed cert enrollment. The client API advertises the allowed modes, so it appears
@@ -303,17 +305,28 @@ signer only if a client turns out to need an access token.
 
 ### Adding a user
 
-1. Add the user to the tenant. App assignment isn't required, so any tenant user can
-   sign in and get an identity, but without a role attribute it can't dial anything.
-2. In Ziti Desktop Edge, add an identity by URL with `https://join.ziti.heimelska.co.uk`,
+1. Add the user to the tenant, and to the right groups in `entra.yaml`. App assignment isn't
+   required.
+2. Get their object ID, then create their identity on the VPS (after `ziti edge login`, as in
+   [Restore](#restore) step 6). Once per person, not per device:
+
+   ```bash
+   az ad user show --id <user@domain> --query id -o tsv
+   ```
+
+   ```bash
+   sudo ziti edge create identity <user@domain> --external-id <object-id> --auth-policy entra
+   ```
+
+   It has no access until the [group attribute sync](#group-attribute-sync) next runs, within 15
+   minutes.
+3. On each device, in Ziti Desktop Edge or Ziti Mobile Edge, add an identity by URL with
+   `https://join.ziti.heimelska.co.uk`,
    choose the **entra** provider and sign in with Microsoft. No JWT file is involved.
    Don't use `ziti.heimelska.co.uk:1280` for this. Its certificate comes from the
    controller's own PKI, which the OS doesn't trust, so the client rejects it.
-3. Add them to the right groups in `entra.yaml`. A brand-new identity gets its group
-   attributes from the groups claim when it enrolls. After that, the
-   [group attribute sync](#group-attribute-sync) keeps them in line with Entra.
 
-The controller only applies the groups claim at enrollment (verified). Re-authenticating
+The controller only applies the groups claim at auto-enrollment (verified). Signing in
 doesn't refresh the attributes, and there is no controller setting to make it do so. Without
 the sync, a user added to or removed from a group would keep their old attributes, and a
 removal would leave stale access. The playbook never touches these attributes.
@@ -325,13 +338,14 @@ removal would leave stale access. The playbook never touches these attributes.
 - Tested so far:
   - Joining by URL from macOS and Ziti Mobile Edge for Android. A tenant member signs in
     as their existing identity.
+  - Ziti Mobile Edge 0.27.1 and later fails to join as an existing identity while the signer
+    allows token enrollment.
   - After joining at `join.ziti.heimelska.co.uk`, clients talk to the controller at
     `ziti.heimelska.co.uk:1280`, so they don't depend on the Let's Encrypt cert after that.
   - Guest (B2B) users' tokens are accepted. Their `oid` is the guest object in this
     tenant.
 - Still to test:
-  - That token enrollment creates identities from Ziti Mobile Edge, for example for a
-    guest user who has never enrolled.
+  - Joining as an existing identity from Ziti Mobile Edge 0.27.1 or later with token enrollment off.
   - Session length: what each client does when the Entra ID token expires.
   - The `tls: bad record MAC` handshake errors that Ziti Mobile Edge produces on `:443`
     before each sign-in. They aren't blocking.
@@ -342,7 +356,7 @@ removal would leave stale access. The playbook never touches these attributes.
 ### Group attribute sync
 
 `scripts/sync-ziti-identity-attributes.sh` makes the Entra group attributes of every
-OIDC-enrolled identity match the user's current membership:
+Entra user's identity match the user's current membership:
 
 1. Reads the `lab-*` security groups and their **transitive** user members from Microsoft
    Graph (nested groups expanded, guest users included).
