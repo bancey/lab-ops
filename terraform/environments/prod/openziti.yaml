@@ -11,9 +11,9 @@ service_edge_router_policies:
     service_roles: ["#all"]
 
 # Access model. A service carries #home-services (so the home routers bind it) plus one access
-# tier. Dial policies grant a tier to Entra groups. The signer copies the groups claim into role
-# attributes at enrollment (enroll_attr_claims_selector: /groups), and that claim holds object IDs,
-# so entra_groups takes the group names from entra.yaml and the component resolves them to #<id>.
+# tier. Dial policies grant a tier to Entra groups. The group attribute sync gives identities their
+# group object IDs as role attributes, so entra_groups takes the group names from entra.yaml and the
+# component resolves them to #<id>.
 #
 # The web tiers mirror the forwardAuth chains (chain-admins/users/media/infra), which also allow one
 # group each, so being in lab-admins doesn't grant the other tiers here either.

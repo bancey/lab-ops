@@ -372,8 +372,7 @@ Entra user's identity match the user's current membership:
    groups ends up with no group attributes, but the identity isn't deleted.
 5. Logs one line per changed identity: its name and the groups added and removed.
 
-The signer keeps `enroll_attr_claims_selector: /groups`, so a brand-new identity can dial
-straight away. The sync only corrects drift after that.
+A new identity has no group attributes until the sync runs, so it can't dial anything before then.
 
 **Safety.** The script exits non-zero before changing anything if a Graph call fails,
 Graph returns no `lab-*` security groups, the Ziti login fails, or the identity list is
@@ -588,13 +587,13 @@ accepted here to keep a single sign-in provider:
 
 Keep the list short, and remove people as soon as they no longer need it. To keep admin
 apart from daily use without a second provider, give admins a separate cloud-only Entra
-account and list that account's `oid` instead. Its identity is created the first time it signs
-in to a tunneler. Taking the management API off the public listener (see
+account and list that account's `oid` instead. It needs its own identity too
+([Adding a user](#adding-a-user)). Taking the management API off the public listener (see
 [Next phases](#next-phases)) would also limit a stolen token to the console service.
 
 ### Setting it up
 
-1. The user signs in with a tunneler once, so their identity exists.
+1. Create the user's identity if they don't have one ([Adding a user](#adding-a-user)).
 2. Add them to `openziti_admins`:
 
    ```yaml
@@ -606,7 +605,7 @@ in to a tunneler. Taking the management API off the public listener (see
 3. After the next pipeline run (Ansible, then Terraform for the policy), the console resolves
    in their tunneler. They choose **entra** on the ZAC login page.
 
-A listed user who hasn't enrolled yet gets a warning in the run, not a failure. To revoke
+A listed user without an identity gets a warning in the run, not a failure. To revoke
 access, remove the entry. The identity stays, but loses `isAdmin` and `#ziti-admins` on the
 next run. An existing ZAC session keeps working until the controller's API session expires.
 

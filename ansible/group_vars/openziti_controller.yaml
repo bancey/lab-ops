@@ -19,7 +19,7 @@ openziti_console_address: console.ziti.heimelska.co.uk
 # in to it with the same `entra` provider as their tunneler. Matched
 # on the Entra object ID (`az ad user show --id <upn> --query id -o tsv`), which is the
 # identity's external ID. Anyone removed from this list loses admin on the next run. The
-# user must have signed in with a tunneler once, so their identity exists.
+# user must already have an identity (docs/openziti.md, "Adding a user").
 openziti_admins:
   - name: abance@bancey.xyz
     oid: d4b62326-42b1-4933-95d3-5b07f797c726
