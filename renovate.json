@@ -106,21 +106,6 @@
     },
     {
       "customType": "regex",
-      "description": "Kernel the wanda k3s nodes are pinned to (kernel_pin_version, ansible/roles/prep)",
-      "managerFilePatterns": [
-        "/^ansible/group_vars/wanda_k3s_cluster\\.yaml$/"
-      ],
-      "matchStrings": [
-        "kernel_pin_version: \"(?<currentValue>\\d+\\.\\d+\\.\\d+-\\d+)\""
-      ],
-      "depNameTemplate": "linux-image-generic",
-      "datasourceTemplate": "deb",
-      "registryUrlTemplate": "https://archive.ubuntu.com/ubuntu?suite=resolute-updates&components=main&binaryArch=amd64",
-      "extractVersionTemplate": "^(?<version>\\d+\\.\\d+\\.\\d+-\\d+)",
-      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)$"
-    },
-    {
-      "customType": "regex",
       "description": "OpenZiti: the Ansible package pin and the ziti CLI the pipelines download",
       "managerFilePatterns": [
         "/^ansible/roles/openziti/defaults/main\\.yaml$/",
@@ -183,20 +168,6 @@
         "patch"
       ],
       "automerge": true
-    },
-    {
-      "description": "Ubuntu 26.04 kernels from 7.0.0-42 crash .NET apps in containers (LP#2174483) unless k3s is v1.37.4 or later (containerd#14487). Only offer -45 or later, and never auto-merge a kernel",
-      "matchDatasources": [
-        "deb"
-      ],
-      "matchPackageNames": [
-        "linux-image-generic"
-      ],
-      "allowedVersions": "/^7\\.0\\.0-(4[5-9]|[5-9][0-9]|[1-9][0-9]{2,})$/",
-      "automerge": false,
-      "prBodyNotes": [
-        "Before merging: check wanda's nodes run k3s v1.37.4 or later, which has the containerd fix for [LP#2174483](https://bugs.launchpad.net/bugs/2174483). Merging alone doesn't deploy it: also bump wanda's `ansible_trigger` in `terraform/environments/prod/prod.tfvars` on this PR so the pipeline re-runs the k3s playbook, which reboots the nodes one at a time."
-      ]
     },
     {
       "description": "Controller, routers and the ziti CLI must run the same OpenZiti version. An upgrade restarts the controller and every router, so it's reviewed rather than auto-merged. Last, so it overrides the auto-merge rule above",
