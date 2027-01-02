@@ -28,7 +28,8 @@ Twingate and the go/no-go decision are in [openziti-vs-twingate.md](openziti-vs-
 - **Controller** runs on the VPS so it's reachable from anywhere without inbound access
   to home. It's a single-node cluster (`ZITI_BOOTSTRAP_CLUSTER=true`) with its own PKI
   under `/var/lib/ziti-controller/pki`. The leaf certs are renewed monthly by
-  `ziti-controller-cert-renewal.timer`.
+  `ziti-controller-cert-renewal.timer`, and a drop-in restarts the controller afterwards
+  (see [Troubleshooting](#troubleshooting)).
 - **Public client API** (`join.ziti.heimelska.co.uk`, port 443) is a second controller
   listener for "join by URL". See [Public join URL](#public-join-url).
 - **Public router** (`vps01`) carries traffic: clients connect to it, and the home
@@ -733,6 +734,17 @@ sudo journalctl -u ziti-router -f            # any router
 sudo ziti edge policy-advisor services wanda-pve -q   # why can't X dial/bind Y?
 ```
 
+**Clients sign in and resolve names, but every connection is refused**, and the routers log
+`public key not found`: the controller is signing service tokens with a certificate the routers
+don't know. This happens when its leaf certs are renewed without a restart
+([openziti/ziti#4116](https://github.com/openziti/ziti/issues/4116)). The role's
+`ziti-controller-cert-renewal.service.d/restart-controller.conf` drop-in restarts it after each
+renewal. To recover by hand, on the VPS:
+
+```bash
+sudo systemctl restart ziti-controller
+```
+
 If bootstrap fails, the scripts print the location of an output log and a temporary
 answers file. These are under `/tmp` and can hold the admin password or enrollment
 token, so delete them after debugging. To re-enroll a router, delete
@@ -746,7 +758,7 @@ logs to `/var/log/openziti-backup.log`) does the following:
   controller (`ziti agent controller snapshot-db`)
 - tars the snapshot with `config.yml`, `pki/`, the listeners' Let's Encrypt certificates
   (`public-tls/`, `console-tls/`) and the controller's systemd units that aren't in the package
-  (the certificate renewal timer, the port 443 drop-in)
+  (the certificate renewal timer and its restart drop-in, the port 443 drop-in)
 - encrypts the tarball with age, to the repo's SOPS recipient
 - uploads it with azcopy to `banceyprodstor/openziti-backups`
 
@@ -802,11 +814,12 @@ the replacement VPS.
    tar tzf restore.tar.gz | grep -v '^pki/.'
    ```
 
-   The list must include `ctrl.db`, `public-tls/`, `console-tls/` and three files under
+   The list must include `ctrl.db`, `public-tls/`, `console-tls/` and four files under
    `etc/systemd/system/`. Backups from before those were added don't have them, so run
    `openziti-backup.sh` on the VPS for a fresh one. (With only an old backup, delete the
    `client-public` and `console` listeners from `config.yml` to start the controller; the
-   pipeline adds them back. The renewal timer then has to be recreated by hand.)
+   pipeline adds them back. The renewal timer then has to be recreated by hand.) Three files
+   are fine too: the pipeline adds the missing `restart-controller.conf`.
 
    Copy it over with the script that step 4 needs, from the root of this repo:
 
@@ -951,7 +964,7 @@ sudo rm -f /usr/local/bin/openziti-backup.sh
 sudo certbot delete --cert-name join.ziti.heimelska.co.uk   # public join URL cert
 sudo certbot delete --cert-name console.ziti.heimelska.co.uk   # admin console cert
 sudo rm -f /usr/local/bin/openziti-public-cert-deploy.sh /usr/local/bin/openziti-console-cert-deploy.sh /etc/letsencrypt/cloudflare-openziti.ini
-sudo rm -rf /etc/systemd/system/ziti-controller.service.d
+sudo rm -rf /etc/systemd/system/ziti-controller.service.d /etc/systemd/system/ziti-controller-cert-renewal.service.d
 sudo apt-mark unhold openziti-controller openziti-router openziti-console openziti   # held by the role; purge refuses held packages
 sudo apt purge -y openziti-controller openziti-router openziti-console openziti
 sudo rm -rf /var/lib/ziti-controller /var/lib/ziti-router /opt/openziti /root/.config/ziti

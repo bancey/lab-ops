@@ -72,9 +72,11 @@
         if [ -d "${ZITI_HOME}/${DIR}" ]; then TLS+=("${DIR}"); fi
       done
       # Only bootstrap.bash writes the renewal units (the PKI's leaf certificates last a year), and
-      # it doesn't run on a restored controller. The drop-in lets it bind port 443.
+      # it doesn't run on a restored controller. The drop-ins let it bind port 443 and restart it
+      # after a renewal.
       UNITS=()
       for UNIT in ziti-controller-cert-renewal.service ziti-controller-cert-renewal.timer \
+        ziti-controller-cert-renewal.service.d/restart-controller.conf \
         ziti-controller.service.d/bind-privileged-ports.conf; do
         if [ -e "/etc/systemd/system/${UNIT}" ]; then UNITS+=(-C / "etc/systemd/system/${UNIT}"); fi
       done
