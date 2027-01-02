@@ -38,6 +38,38 @@
   no_log: true
   when: openziti_cli.stat.exists
 
+# bootstrap.bash installs a timer that reissues the controller's leaf certs every month. The
+# running controller starts signing service tokens with the new cert straight away, but only
+# tells the routers about it at startup, so they reject every dial ("public key not found")
+# until it restarts: https://github.com/openziti/ziti/issues/4116. The + runs the restart as
+# root, as the renewal unit's User is ziti-controller.
+- name: Create the certificate renewal drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/ziti-controller-cert-renewal.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Restart the controller after its certificates are renewed
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/ziti-controller-cert-renewal.service.d/restart-controller.conf
+    content: |
+      # Managed by Ansible (roles/openziti/tasks/controller.yaml)
+      [Service]
+      ExecStartPost=+/usr/bin/systemctl try-restart ziti-controller.service
+    owner: root
+    group: root
+    mode: '0644'
+  register: openziti_renewal_dropin
+
+- name: Load the certificate renewal drop-in
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when:
+    - not ansible_check_mode
+    - openziti_renewal_dropin is changed
+
 - name: Configure public client API
   ansible.builtin.include_tasks: public_api.yaml
   when:
